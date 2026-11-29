@@ -4,8 +4,8 @@
   "c_layer": 2,
   "metrics": {
     "AT": {
-      "Joint_AT_Y_after_AT": 0.8824999928474426,
-      "AT_after_AT": 0.8824999928474426,
+      "Joint_AT_Y_after_AT": 0.8924999833106995,
+      "AT_after_AT": 0.8924999833106995,
       "Y_after_AT": 1.0
     },
     "AP": {
@@ -14,27 +14,44 @@
       "AT_after_AP": 1.0,
       "Y_after_AP": 0.9975000023841858,
       "Y_via_AT_replay": 1.0,
-      "Y_restored_via_AT": 0.9624999761581421
+      "Y_restored_via_AT": 0.9674999713897705
     },
     "C": {
-      "Joint_C_AP_AT_Y_after_C": 0.7774999737739563,
+      "Joint_C_AP_AT_Y_after_C": 0.7925000190734863,
       "C_after_C": 1.0,
-      "AP_after_C": 0.987500011920929,
-      "AT_after_C": 0.8450000286102295,
-      "Y_after_C": 0.824999988079071,
-      "Y_via_AP_replay": 0.9900000095367432,
-      "Y_via_AT_replay": 0.8774999976158142,
-      "Y_restored_via_AP": 0.9975000023841858,
-      "Y_restored_via_AT": 0.9624999761581421
+      "AP_after_C": 0.9850000143051147,
+      "AT_after_C": 0.8575000166893005,
+      "Y_after_C": 0.8299999833106995,
+      "Y_via_AP_replay": 0.9925000071525574,
+      "Y_via_AT_replay": 0.8949999809265137,
+      "Y_restored_via_AP": 1.0,
+      "Y_restored_via_AT": 0.9700000286102295
     }
   },
   "clean": {
     "AT_base": 0.9175000190734863,
-    "AT_source": 0.8824999928474426,
+    "AT_source": 0.8924999833106995,
     "AP_base": 1.0,
     "AP_source": 1.0,
     "C_base": 1.0,
     "C_source": 1.0
   },
-  "signature": "57566484b7234b71d86d87b3334a585d69defc996422d9e79b2151ec15fef58c"
+  "recipient": {
+    "AP_only": {
+      "AT_after_AT_replay_recipient_different": 1.0,
+      "Y_after_AT_replay_recipient_different": 0.9975000023841858,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.9975000023841858
+    },
+    "C_only": {
+      "AP_after_AP_replay_recipient_different": 0.9850000143051147,
+      "AT_after_AP_replay_recipient_different": 0.9925000071525574,
+      "Y_after_AP_replay_recipient_different": 0.9925000071525574,
+      "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.9775000214576721,
+      "AT_after_AT_replay_recipient_different": 0.8575000166893005,
+      "Y_after_AT_replay_recipient_different": 0.8799999952316284,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.824999988079071
+    }
+  },
+  "recipient_version": 2,
+  "signature": "45ad37755bcf6c63d9afb23e4fcadb93aa98ed39cfd33921cc675a8ca34d7db0"
 }

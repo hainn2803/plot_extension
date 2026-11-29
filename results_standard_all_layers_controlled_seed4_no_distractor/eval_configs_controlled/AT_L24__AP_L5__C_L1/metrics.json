@@ -31,9 +31,9 @@
       "AT_after_C": 0.7950000166893005,
       "Y_after_C": 0.7749999761581421,
       "Y_via_AP_replay": 0.02250000089406967,
-      "Y_via_AT_replay": 0.8374999761581421,
+      "Y_via_AT_replay": 0.7874999642372131,
       "Y_restored_via_AP": 0.23499999940395355,
-      "Y_restored_via_AT": 0.9574999809265137
+      "Y_restored_via_AT": 0.92249995470047
     }
   },
   "recipient": {
@@ -58,8 +58,8 @@
       "Y_after_AP_replay_recipient_different": 0.1274999976158142,
       "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.0,
       "AT_after_AT_replay_recipient_different": 0.7950000166893005,
-      "Y_after_AT_replay_recipient_different": 0.8075000047683716,
-      "Joint_AT_Y_after_AT_replay_recipient_different": 0.7450000047683716
+      "Y_after_AT_replay_recipient_different": 0.7724999785423279,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.7099999785423279
     }
   },
   "eval_pair_types": {

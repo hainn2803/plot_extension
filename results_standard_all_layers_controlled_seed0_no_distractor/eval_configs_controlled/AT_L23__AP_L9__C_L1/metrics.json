@@ -3,7 +3,7 @@
   "ap_layer": 9,
   "c_layer": 1,
   "clean": {
-    "AT_base": 0.9175000190734863,
+    "AT_base": 0.9125000238418579,
     "AT_source": 0.8924999833106995,
     "AP_base": 0.9975000023841858,
     "AP_source": 0.9975000023841858,
@@ -22,44 +22,44 @@
       "AT_after_AP": 0.9950000047683716,
       "Y_after_AP": 0.9925000071525574,
       "Y_via_AT_replay": 0.9950000047683716,
-      "Y_restored_via_AT": 0.9700000286102295
+      "Y_restored_via_AT": 0.9624999761581421
     },
     "C": {
-      "Joint_C_AP_AT_Y_after_C": 0.5975000262260437,
+      "Joint_C_AP_AT_Y_after_C": 0.612500011920929,
       "C_after_C": 1.0,
-      "AP_after_C": 0.8050000071525574,
-      "AT_after_C": 0.824999988079071,
-      "Y_after_C": 0.7799999713897705,
-      "Y_via_AP_replay": 0.8924999833106995,
-      "Y_via_AT_replay": 0.8374999761581421,
+      "AP_after_C": 0.8075000047683716,
+      "AT_after_C": 0.8324999809265137,
+      "Y_after_C": 0.800000011920929,
+      "Y_via_AP_replay": 0.8849999904632568,
+      "Y_via_AT_replay": 0.815000057220459,
       "Y_restored_via_AP": 0.9850000143051147,
-      "Y_restored_via_AT": 0.9725000262260437
+      "Y_restored_via_AT": 0.9475000500679016
     }
   },
   "recipient": {
     "AP_only": {
       "AT_after_AT_replay_recipient_same": 0.9950000047683716,
-      "Y_after_AT_replay_recipient_same": 0.9900000095367432,
-      "Joint_AT_Y_after_AT_replay_recipient_same": 0.9900000095367432,
+      "Y_after_AT_replay_recipient_same": 0.9950000047683716,
+      "Joint_AT_Y_after_AT_replay_recipient_same": 0.9950000047683716,
       "AT_after_AT_replay_recipient_different": 0.9950000047683716,
-      "Y_after_AT_replay_recipient_different": 0.9925000071525574,
-      "Joint_AT_Y_after_AT_replay_recipient_different": 0.9925000071525574
+      "Y_after_AT_replay_recipient_different": 0.9950000047683716,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.9950000047683716
     },
     "C_only": {
-      "AP_after_AP_replay_recipient_same": 0.8050000071525574,
-      "AT_after_AP_replay_recipient_same": 0.5,
-      "Y_after_AP_replay_recipient_same": 0.5625,
-      "Joint_AP_AT_Y_after_AP_replay_recipient_same": 0.35749998688697815,
-      "AT_after_AT_replay_recipient_same": 0.824999988079071,
-      "Y_after_AT_replay_recipient_same": 0.7174999713897705,
-      "Joint_AT_Y_after_AT_replay_recipient_same": 0.7124999761581421,
-      "AP_after_AP_replay_recipient_different": 0.8050000071525574,
-      "AT_after_AP_replay_recipient_different": 0.8675000071525574,
-      "Y_after_AP_replay_recipient_different": 0.8700000047683716,
-      "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.6600000262260437,
-      "AT_after_AT_replay_recipient_different": 0.824999988079071,
-      "Y_after_AT_replay_recipient_different": 0.8199999928474426,
-      "Joint_AT_Y_after_AT_replay_recipient_different": 0.7975000143051147
+      "AP_after_AP_replay_recipient_same": 0.8075000047683716,
+      "AT_after_AP_replay_recipient_same": 0.5550000071525574,
+      "Y_after_AP_replay_recipient_same": 0.6050000190734863,
+      "Joint_AP_AT_Y_after_AP_replay_recipient_same": 0.4000000059604645,
+      "AT_after_AT_replay_recipient_same": 0.8324999809265137,
+      "Y_after_AT_replay_recipient_same": 0.7350000143051147,
+      "Joint_AT_Y_after_AT_replay_recipient_same": 0.7250000238418579,
+      "AP_after_AP_replay_recipient_different": 0.8075000047683716,
+      "AT_after_AP_replay_recipient_different": 0.8600000143051147,
+      "Y_after_AP_replay_recipient_different": 0.8725000023841858,
+      "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.6924999952316284,
+      "AT_after_AT_replay_recipient_different": 0.8324999809265137,
+      "Y_after_AT_replay_recipient_different": 0.7975000143051147,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.7675000429153442
     }
   },
   "eval_pair_types": {
@@ -97,32 +97,32 @@
       [
         "trained_handles/AT_L23/das_at.pt",
         1181346,
-        1794759092137712622
+        1795648186000000000
       ],
       [
         "trained_handles/AT_L23/at_readout_LogisticRegression.pt",
         15509,
-        1794759095084210491
+        1795648186000000000
       ],
       [
         "trained_handles/AP_L9/das_ap.pt",
         4720354,
-        1794759540073131920
+        1795648184000000000
       ],
       [
         "trained_handles/AP_L9/ap_readout_LogisticRegression.pt",
         4181,
-        1794759543068594024
+        1795648183000000000
       ],
       [
         "trained_handles/C_L1/das_c.pt",
         1181339,
-        1794760202084737956
+        1795648187000000000
       ],
       [
         "trained_handles/C_L1/c_readout_LogisticRegression.pt",
         14285,
-        1794760205043231729
+        1795648187000000000
       ]
     ]
   }

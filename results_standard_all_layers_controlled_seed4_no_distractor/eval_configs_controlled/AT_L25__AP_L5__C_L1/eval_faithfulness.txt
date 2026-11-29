@@ -28,9 +28,9 @@ AP_after_C = 0.0025
 AT_after_C = 0.7825
 Y_after_C = 0.7750
 Y_via_AP_replay = 0.0225
-Y_via_AT_replay = 0.8025
+Y_via_AT_replay = 0.7525
 Y_restored_via_AP = 0.2350
-Y_restored_via_AT = 0.8750
+Y_restored_via_AT = 0.8400
 
 === RECIPIENT TRANSFER — AP_only ===
 AT_after_AT_replay_recipient_same = 0.9350
@@ -53,5 +53,5 @@ AT_after_AP_replay_recipient_different = 0.1525
 Y_after_AP_replay_recipient_different = 0.1275
 Joint_AP_AT_Y_after_AP_replay_recipient_different = 0.0000
 AT_after_AT_replay_recipient_different = 0.7825
-Y_after_AT_replay_recipient_different = 0.7375
-Joint_AT_Y_after_AT_replay_recipient_different = 0.6700
+Y_after_AT_replay_recipient_different = 0.7025
+Joint_AT_Y_after_AT_replay_recipient_different = 0.6350

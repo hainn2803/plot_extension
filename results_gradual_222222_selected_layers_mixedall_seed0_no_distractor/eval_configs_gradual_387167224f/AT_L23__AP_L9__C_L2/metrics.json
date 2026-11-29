@@ -1,0 +1,40 @@
+{
+  "at_layer": 23,
+  "ap_layer": 9,
+  "c_layer": 2,
+  "metrics": {
+    "AT": {
+      "Joint_AT_Y_after_AT": 0.887499988079071,
+      "AT_after_AT": 0.8924999833106995,
+      "Y_after_AT": 0.9800000190734863
+    },
+    "AP": {
+      "Joint_AP_AT_Y_after_AP": 0.9925000071525574,
+      "AP_after_AP": 1.0,
+      "AT_after_AP": 0.9950000047683716,
+      "Y_after_AP": 0.9925000071525574,
+      "Y_via_AT_replay": 0.9975000023841858,
+      "Y_restored_via_AT": 0.9399999976158142
+    },
+    "C": {
+      "Joint_C_AP_AT_Y_after_C": 0.7699999809265137,
+      "C_after_C": 0.9950000047683716,
+      "AP_after_C": 0.9649999737739563,
+      "AT_after_C": 0.8500000238418579,
+      "Y_after_C": 0.8525000214576721,
+      "Y_via_AP_replay": 0.9850000143051147,
+      "Y_via_AT_replay": 0.9175000190734863,
+      "Y_restored_via_AP": 1.0,
+      "Y_restored_via_AT": 0.9574999809265137
+    }
+  },
+  "clean": {
+    "AT_base": 0.8799999952316284,
+    "AT_source": 0.8924999833106995,
+    "AP_base": 0.9925000071525574,
+    "AP_source": 1.0,
+    "C_base": 1.0,
+    "C_source": 0.9950000047683716
+  },
+  "signature": "b29fcba47229df2db4c033a93052b623e302715de92eb50a9521b3e31b27abbd"
+}

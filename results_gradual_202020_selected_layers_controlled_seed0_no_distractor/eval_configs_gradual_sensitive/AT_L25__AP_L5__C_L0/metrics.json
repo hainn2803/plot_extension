@@ -1,0 +1,57 @@
+{
+  "at_layer": 25,
+  "ap_layer": 5,
+  "c_layer": 0,
+  "metrics": {
+    "AT": {
+      "Joint_AT_Y_after_AT": 0.8399999737739563,
+      "AT_after_AT": 0.8525000214576721,
+      "Y_after_AT": 0.9800000190734863
+    },
+    "AP": {
+      "Joint_AP_AT_Y_after_AP": 0.6625000238418579,
+      "AP_after_AP": 1.0,
+      "AT_after_AP": 0.7300000190734863,
+      "Y_after_AP": 0.7325000166893005,
+      "Y_via_AT_replay": 0.7975000143051147,
+      "Y_restored_via_AT": 0.9225000143051147
+    },
+    "C": {
+      "Joint_C_AP_AT_Y_after_C": 0.375,
+      "C_after_C": 1.0,
+      "AP_after_C": 0.41749998927116394,
+      "AT_after_C": 0.8399999737739563,
+      "Y_after_C": 0.8824999928474426,
+      "Y_via_AP_replay": 0.23499999940395355,
+      "Y_via_AT_replay": 0.9100000262260437,
+      "Y_restored_via_AP": 0.20499999821186066,
+      "Y_restored_via_AT": 0.8774999976158142
+    }
+  },
+  "clean": {
+    "AT_base": 0.8324999809265137,
+    "AT_source": 0.8525000214576721,
+    "AP_base": 1.0,
+    "AP_source": 1.0,
+    "C_base": 1.0,
+    "C_source": 1.0
+  },
+  "recipient": {
+    "AP_only": {
+      "AT_after_AT_replay_recipient_different": 0.9574999809265137,
+      "Y_after_AT_replay_recipient_different": 0.949999988079071,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.9375
+    },
+    "C_only": {
+      "AP_after_AP_replay_recipient_different": 0.45249998569488525,
+      "AT_after_AP_replay_recipient_different": 0.38999998569488525,
+      "Y_after_AP_replay_recipient_different": 0.38999998569488525,
+      "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.22499999403953552,
+      "AT_after_AT_replay_recipient_different": 0.8100000023841858,
+      "Y_after_AT_replay_recipient_different": 0.7975000143051147,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.737500011920929
+    }
+  },
+  "recipient_version": 2,
+  "signature": "b6a32eb2d700e36658d9eb1cdae6f998168d783a4a0078af8feb8a68be1ac1e7"
+}

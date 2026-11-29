@@ -1,11 +1,11 @@
 {
-  "file_sha256": "abad839550bd9848d86a552cc459808d3d96e14cda69e6b168c986afc601d0f2",
+  "file_sha256": "9f7b272703742fdab2ee75da097432f1e4a703e6f4551c68ff7df70cd932bd92",
   "hyperparameters": {
     "batch_size": 32,
-    "dataset": "bb4066175e6c57f844ba8e22a35ecd14c2722b77286b8561462808f4c8e1614c",
+    "dataset": "12be06a46ab6176623c7959751f50058e42e68861300220fdb2ff19f06e3f6ab",
     "handle": {
-      "basis_sha256": "3af63f6843b6066a1386b4a5c28da99bb4f52e0f9e9ba5ff38dcf03b8b9534a5",
-      "training_signature": "1125de3ca6c979abe9298cbd7b6d7f7915f4bf5aa9e24b39659d917b981ae74a"
+      "basis_sha256": "a90a005688c84b406f89403fdbdf1a748b76cdc39690e976e21c1f37489b0a72",
+      "training_signature": "2cfaecc81094d862876d9095c5d26c5d91f6782b6cf231f0c6c205bc68794ae9"
     },
     "model_id": "google/gemma-2-2b",
     "readout_train_size": 1300,
@@ -15,5 +15,5 @@
     "token_position": "last_token",
     "variable": "AT"
   },
-  "readout_signature": "d31ef12b51a3f77f5d519f598fb861c7d9ece24954feb52a8f8014a136c19c49"
+  "readout_signature": "f6dc762c0aaa58f5f8df38b0df0c46dcb0e54c2b2e3c727a9e0578c9eb6f21f5"
 }

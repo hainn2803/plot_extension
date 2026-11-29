@@ -6,7 +6,7 @@ AP evaluation pairs = AP_only
 C evaluation pairs = C_only
 
 === AT INTERVENTION ===
-Clean base/source: 0.9175 / 0.8925
+Clean base/source: 0.9125 / 0.8925
 Joint_AT_Y_after_AT = 0.8925
 AT_after_AT = 0.8925
 Y_after_AT = 1.0000
@@ -18,40 +18,40 @@ AP_after_AP = 1.0000
 AT_after_AP = 0.9975
 Y_after_AP = 0.9975
 Y_via_AT_replay = 0.9975
-Y_restored_via_AT = 0.9650
+Y_restored_via_AT = 0.9675
 
 === C INTERVENTION ===
 Clean base/source: 1.0000 / 1.0000
-Joint_C_AP_AT_Y_after_C = 0.7375
+Joint_C_AP_AT_Y_after_C = 0.7425
 C_after_C = 1.0000
-AP_after_C = 0.9550
-AT_after_C = 0.8250
-Y_after_C = 0.7800
-Y_via_AP_replay = 0.9350
-Y_via_AT_replay = 0.8375
+AP_after_C = 0.9475
+AT_after_C = 0.8325
+Y_after_C = 0.8000
+Y_via_AP_replay = 0.9300
+Y_via_AT_replay = 0.8150
 Y_restored_via_AP = 0.9625
-Y_restored_via_AT = 0.9725
+Y_restored_via_AT = 0.9475
 
 === RECIPIENT TRANSFER — AP_only ===
 AT_after_AT_replay_recipient_same = 0.9975
-Y_after_AT_replay_recipient_same = 0.9975
-Joint_AT_Y_after_AT_replay_recipient_same = 0.9975
+Y_after_AT_replay_recipient_same = 0.9950
+Joint_AT_Y_after_AT_replay_recipient_same = 0.9950
 AT_after_AT_replay_recipient_different = 0.9975
 Y_after_AT_replay_recipient_different = 0.9975
 Joint_AT_Y_after_AT_replay_recipient_different = 0.9975
 
 === RECIPIENT TRANSFER — C_only ===
-AP_after_AP_replay_recipient_same = 0.9550
-AT_after_AP_replay_recipient_same = 0.7375
-Y_after_AP_replay_recipient_same = 0.7200
-Joint_AP_AT_Y_after_AP_replay_recipient_same = 0.6200
-AT_after_AT_replay_recipient_same = 0.8250
-Y_after_AT_replay_recipient_same = 0.7175
-Joint_AT_Y_after_AT_replay_recipient_same = 0.7125
-AP_after_AP_replay_recipient_different = 0.9550
-AT_after_AP_replay_recipient_different = 0.9350
-Y_after_AP_replay_recipient_different = 0.9275
-Joint_AP_AT_Y_after_AP_replay_recipient_different = 0.8875
-AT_after_AT_replay_recipient_different = 0.8250
-Y_after_AT_replay_recipient_different = 0.8200
-Joint_AT_Y_after_AT_replay_recipient_different = 0.7975
+AP_after_AP_replay_recipient_same = 0.9475
+AT_after_AP_replay_recipient_same = 0.7275
+Y_after_AP_replay_recipient_same = 0.7375
+Joint_AP_AT_Y_after_AP_replay_recipient_same = 0.6300
+AT_after_AT_replay_recipient_same = 0.8325
+Y_after_AT_replay_recipient_same = 0.7350
+Joint_AT_Y_after_AT_replay_recipient_same = 0.7250
+AP_after_AP_replay_recipient_different = 0.9475
+AT_after_AP_replay_recipient_different = 0.9225
+Y_after_AP_replay_recipient_different = 0.9250
+Joint_AP_AT_Y_after_AP_replay_recipient_different = 0.8675
+AT_after_AT_replay_recipient_different = 0.8325
+Y_after_AT_replay_recipient_different = 0.7975
+Joint_AT_Y_after_AT_replay_recipient_different = 0.7675

@@ -54,11 +54,18 @@ from mcqa_train_grid_standard_das import (
 
 # Use the same settings as mcqa_eval_completed_gradual.py.
 # To evaluate mixed pairs later, edit BOTH scripts to the same settings.
+
 EVAL_PAIR_TYPES = {
     "AT": ["AT_only"],
     "AP": ["AP_only"],
     "C": ["C_only"],
 }
+
+# EVAL_PAIR_TYPES = {
+#     "AT": ["AT_only", "C_AP_AT"],
+#     "AP": ["AP_only", "C_AP_AT"],
+#     "C": ["C_only", "C_AP_AT"],
+# }
 EVAL_CHANGING_ONLY = True
 
 TARGET_BY_VARIABLE = {

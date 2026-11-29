@@ -1,0 +1,19 @@
+{
+  "file_sha256": "78304e4b1a21da1f39210e9d90307674c59413ad4d2478680dff44b42ec7f7ae",
+  "hyperparameters": {
+    "batch_size": 32,
+    "dataset": "12be06a46ab6176623c7959751f50058e42e68861300220fdb2ff19f06e3f6ab",
+    "handle": {
+      "basis_sha256": "7bc75d7b39255f0c241ff9e4a7fdc6052dfb33c61e536c89cf90d3ac544e5f15",
+      "training_signature": "019ec08b827a07ae8f1d3214b1b3a2105b179d7664a5ad61f5d7a508602063c0"
+    },
+    "model_id": "google/gemma-2-2b",
+    "readout_train_size": 1300,
+    "readout_val_size": 520,
+    "readout_version": 2,
+    "seed": 0,
+    "token_position": "color",
+    "variable": "C"
+  },
+  "readout_signature": "08038de042fa5646dd76d44a6791cccf84e1e5a93216a5057412d760d8a5c63f"
+}

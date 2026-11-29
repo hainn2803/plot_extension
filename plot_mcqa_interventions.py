@@ -75,9 +75,20 @@ assert len(METRICS) == 18
 #     (4, 'results_gradual_222200_selected_layers_controlled_seed4_no_distractor/eval_configs_gradual_controlled'),
 # ]
 
+# SEED_FOLDERS = [
+#     (0, 'results_gradual_020202_selected_layers_controlled_seed0_no_distractor/eval_configs_gradual_controlled'),
+#     (1, 'results_gradual_020202_selected_layers_controlled_seed1_no_distractor/eval_configs_gradual_controlled'),
+#     (2, 'results_gradual_020202_selected_layers_controlled_seed2_no_distractor/eval_configs_gradual_controlled'),
+#     (3, 'results_gradual_020202_selected_layers_controlled_seed3_no_distractor/eval_configs_gradual_controlled'),
+#     (4, 'results_gradual_020202_selected_layers_controlled_seed4_no_distractor/eval_configs_gradual_controlled'),
+# ]
+
 SEED_FOLDERS = [
-    # (0, 'results_gradual_222222_selected_layers_controlled_seed0_no_distractor/eval_configs_gradual_controlled'),
-    (1, 'results_gradual_222222_selected_layers_controlled_seed1_no_distractor/eval_configs_gradual_controlled'),
+    (0, 'results_standard_all_layers_controlled_seed0_no_distractor/eval_configs_controlled_simulated'),
+    (1, 'results_standard_all_layers_controlled_seed1_no_distractor/eval_configs_controlled_simulated'),
+    (2, 'results_standard_all_layers_controlled_seed2_no_distractor/eval_configs_controlled_simulated'),
+    (3, 'results_standard_all_layers_controlled_seed3_no_distractor/eval_configs_controlled_simulated'),
+    (4, 'results_standard_all_layers_controlled_seed4_no_distractor/eval_configs_controlled_simulated'),
 ]
 
 # SEED_FOLDERS = [

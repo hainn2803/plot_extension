@@ -6,28 +6,45 @@ Test pairs AP: AP_only
 Test pairs C: C_only
 
 === AT INTERVENTION ===
-clean_base=0.9125 clean_source=0.9075
-Joint_AT_Y_after_AT=0.9075
-AT_after_AT=0.9075
-Y_after_AT=0.9975
+clean_base=0.9000 clean_source=0.8950
+Joint_AT_Y_after_AT=0.8950
+AT_after_AT=0.8950
+Y_after_AT=1.0000
 
 === AP INTERVENTION ===
-clean_base=1.0000 clean_source=1.0000
-Joint_AP_AT_Y_after_AP=0.9350
+clean_base=0.9975 clean_source=1.0000
+Joint_AP_AT_Y_after_AP=0.9225
 AP_after_AP=1.0000
-AT_after_AP=0.9450
-Y_after_AP=0.9475
-Y_via_AT_replay=0.9600
-Y_restored_via_AT=0.9750
+AT_after_AP=0.9375
+Y_after_AP=0.9500
+Y_via_AT_replay=0.9675
+Y_restored_via_AT=0.9725
 
 === C INTERVENTION ===
 clean_base=1.0000 clean_source=1.0000
-Joint_C_AP_AT_Y_after_C=0.1925
+Joint_C_AP_AT_Y_after_C=0.1950
 C_after_C=1.0000
-AP_after_C=0.2700
-AT_after_C=0.7750
-Y_after_C=0.7525
-Y_via_AP_replay=0.0750
-Y_via_AT_replay=0.8225
-Y_restored_via_AP=0.2325
-Y_restored_via_AT=0.9625
+AP_after_C=0.2750
+AT_after_C=0.7775
+Y_after_C=0.7500
+Y_via_AP_replay=0.0825
+Y_via_AT_replay=0.8275
+Y_restored_via_AP=0.2275
+Y_restored_via_AT=0.9575
+
+Recipient donors: AP_only and C_only, sensitivity-only
+Recipient different: natural recipient mediator != induced mediator target
+
+=== RECIPIENT TRANSFER — AP_only ===
+AT_after_AT_replay_recipient_different=0.9375
+Y_after_AT_replay_recipient_different=0.9400
+Joint_AT_Y_after_AT_replay_recipient_different=0.9175
+
+=== RECIPIENT TRANSFER — C_only ===
+AP_after_AP_replay_recipient_different=0.2750
+AT_after_AP_replay_recipient_different=0.2650
+Y_after_AP_replay_recipient_different=0.2550
+Joint_AP_AT_Y_after_AP_replay_recipient_different=0.1000
+AT_after_AT_replay_recipient_different=0.7775
+Y_after_AT_replay_recipient_different=0.7975
+Joint_AT_Y_after_AT_replay_recipient_different=0.7400

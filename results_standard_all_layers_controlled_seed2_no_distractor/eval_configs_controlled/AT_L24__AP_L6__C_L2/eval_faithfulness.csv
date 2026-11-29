@@ -14,9 +14,9 @@ at_layer,ap_layer,c_layer,family,intervention,dataset,metric,value
 24,6,2,correctness,C,C_only,AT_after_C,0.800000011920929
 24,6,2,correctness,C,C_only,Y_after_C,0.7649999856948853
 24,6,2,mediator,C,C_only,Y_via_AP_replay,0.23999999463558197
-24,6,2,mediator,C,C_only,Y_via_AT_replay,0.8299999833106995
+24,6,2,mediator,C,C_only,Y_via_AT_replay,0.7949999570846558
 24,6,2,restoration,C,C_only,Y_restored_via_AP,0.8824999928474426
-24,6,2,restoration,C,C_only,Y_restored_via_AT,0.9775000214576721
+24,6,2,restoration,C,C_only,Y_restored_via_AT,0.9424999952316284
 24,6,2,recipient,AP,AP_only,AT_after_AT_replay_recipient_same,0.9925000071525574
 24,6,2,recipient,AP,AP_only,Y_after_AT_replay_recipient_same,0.9825000166893005
 24,6,2,recipient,AP,AP_only,Joint_AT_Y_after_AT_replay_recipient_same,0.9825000166893005
@@ -35,5 +35,5 @@ at_layer,ap_layer,c_layer,family,intervention,dataset,metric,value
 24,6,2,recipient,C,C_only,Y_after_AP_replay_recipient_different,0.44999998807907104
 24,6,2,recipient,C,C_only,Joint_AP_AT_Y_after_AP_replay_recipient_different,0.26750001311302185
 24,6,2,recipient,C,C_only,AT_after_AT_replay_recipient_different,0.800000011920929
-24,6,2,recipient,C,C_only,Y_after_AT_replay_recipient_different,0.7825000286102295
-24,6,2,recipient,C,C_only,Joint_AT_Y_after_AT_replay_recipient_different,0.7425000071525574
+24,6,2,recipient,C,C_only,Y_after_AT_replay_recipient_different,0.7475000023841858
+24,6,2,recipient,C,C_only,Joint_AT_Y_after_AT_replay_recipient_different,0.7074999809265137

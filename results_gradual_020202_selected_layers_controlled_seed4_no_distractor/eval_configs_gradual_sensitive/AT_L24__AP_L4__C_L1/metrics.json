@@ -1,0 +1,57 @@
+{
+  "at_layer": 24,
+  "ap_layer": 4,
+  "c_layer": 1,
+  "metrics": {
+    "AT": {
+      "Joint_AT_Y_after_AT": 0.8799999952316284,
+      "AT_after_AT": 0.8849999904632568,
+      "Y_after_AT": 0.9950000047683716
+    },
+    "AP": {
+      "Joint_AP_AT_Y_after_AP": 0.6200000047683716,
+      "AP_after_AP": 1.0,
+      "AT_after_AP": 0.6650000214576721,
+      "Y_after_AP": 0.699999988079071,
+      "Y_via_AT_replay": 0.7300000190734863,
+      "Y_restored_via_AT": 0.9850000143051147
+    },
+    "C": {
+      "Joint_C_AP_AT_Y_after_C": 0.26499998569488525,
+      "C_after_C": 0.9925000071525574,
+      "AP_after_C": 0.35749998688697815,
+      "AT_after_C": 0.8100000023841858,
+      "Y_after_C": 0.8349999785423279,
+      "Y_via_AP_replay": 0.11999999731779099,
+      "Y_via_AT_replay": 0.8924999833106995,
+      "Y_restored_via_AP": 0.2549999952316284,
+      "Y_restored_via_AT": 0.9700000286102295
+    }
+  },
+  "clean": {
+    "AT_base": 0.8700000047683716,
+    "AT_source": 0.8849999904632568,
+    "AP_base": 1.0,
+    "AP_source": 1.0,
+    "C_base": 0.9950000047683716,
+    "C_source": 0.9925000071525574
+  },
+  "recipient": {
+    "AP_only": {
+      "AT_after_AT_replay_recipient_different": 0.9424999952316284,
+      "Y_after_AT_replay_recipient_different": 0.9549999833106995,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.9350000023841858
+    },
+    "C_only": {
+      "AP_after_AP_replay_recipient_different": 0.39750000834465027,
+      "AT_after_AP_replay_recipient_different": 0.2849999964237213,
+      "Y_after_AP_replay_recipient_different": 0.28999999165534973,
+      "Joint_AP_AT_Y_after_AP_replay_recipient_different": 0.11500000208616257,
+      "AT_after_AT_replay_recipient_different": 0.7149999737739563,
+      "Y_after_AT_replay_recipient_different": 0.7574999928474426,
+      "Joint_AT_Y_after_AT_replay_recipient_different": 0.6600000262260437
+    }
+  },
+  "recipient_version": 2,
+  "signature": "ee46e3b71a42b3bb58526a0e0abff422d5a0b0d6087bb461fd289f5a2ebc05b5"
+}
