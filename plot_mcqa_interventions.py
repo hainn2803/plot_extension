@@ -84,11 +84,11 @@ assert len(METRICS) == 18
 # ]
 
 SEED_FOLDERS = [
-    (0, 'results_standard_all_layers_controlled_seed0_no_distractor/eval_configs_controlled_simulated'),
-    (1, 'results_standard_all_layers_controlled_seed1_no_distractor/eval_configs_controlled_simulated'),
-    (2, 'results_standard_all_layers_controlled_seed2_no_distractor/eval_configs_controlled_simulated'),
-    (3, 'results_standard_all_layers_controlled_seed3_no_distractor/eval_configs_controlled_simulated'),
-    (4, 'results_standard_all_layers_controlled_seed4_no_distractor/eval_configs_controlled_simulated'),
+    (0, 'results_standard_all_layers_controlled_seed0_no_distractor/eval_configs_controlled'),
+    (1, 'results_standard_all_layers_controlled_seed1_no_distractor/eval_configs_controlled'),
+    (2, 'results_standard_all_layers_controlled_seed2_no_distractor/eval_configs_controlled'),
+    (3, 'results_standard_all_layers_controlled_seed3_no_distractor/eval_configs_controlled'),
+    (4, 'results_standard_all_layers_controlled_seed4_no_distractor/eval_configs_controlled'),
 ]
 
 # SEED_FOLDERS = [
