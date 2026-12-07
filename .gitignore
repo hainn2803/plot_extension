@@ -60,3 +60,6 @@ logs/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+
+# Plotting scripts
+plot_*.py
