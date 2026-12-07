@@ -58,7 +58,7 @@ from mcqa_train_grid_gradual_das import (
 # ============================================================================
 # EDIT SETTINGS HERE
 # ============================================================================
-RESULT_DIR = "results_gradual_222222_selected_layers_mixedall_seed0_no_distractor"
+RESULT_DIR = "results_gradual_222222_selected_layers_controlled_seed0_no_distractor"
 DATA_PATH = "randomized_copycolors_include_ap_at_no_distractor"
 EVAL_SIZE = 400  # total test examples PER variable, NOT per pair type
 BATCH_SIZE = 32
@@ -70,12 +70,6 @@ EVAL_PAIR_TYPES = {
     "AP": ["AP_only"],
     "C": ["C_only"],
 }
-
-# EVAL_PAIR_TYPES = {
-#     "AT": ["AT_only", "C_AP_AT"],
-#     "AP": ["AP_only", "C_AP_AT"],
-#     "C": ["C_only", "C_AP_AT"],
-# }
 EVAL_CHANGING_ONLY = True  # require counterfactual Y != base Y
 
 # Optional: skip candidates whose saved v2 metadata does not match upstream

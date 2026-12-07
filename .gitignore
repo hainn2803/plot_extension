@@ -25,3 +25,38 @@ controlled_training_controlled_test_plots/
 controlled_training_sensitive_test_plots/
 
 randomized_copycolors_include_ap_at_no_distractor/
+# Generated plots and figures
+*.png
+*.pdf
+*.svg
+*.jpg
+*.jpeg
+*.eps
+*.webp
+*.tiff
+plots/
+figures/
+plots_*/
+
+# Experimental outputs
+results/
+results_*/
+runs/
+runs_*/
+checkpoints/
+cache/
+logs/
+*.log
+*.out
+*.err
+
+# Model checkpoints
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Python cache
+__pycache__/
+*.pyc
+.ipynb_checkpoints/

@@ -1,2 +1,0 @@
-method,seed,ap_layer,at_layer,true_ap,shortcut,neither,n_disagree,n_agree,n_total,sensitive_iia,checkpoint
-SDAS,0,5,,129,50,21,200,200,400,0.7975,results_standard_all_layers_controlled_seed0_no_distractor/trained_handles/AP_L5/das_ap.pt
