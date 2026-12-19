@@ -56,3 +56,36 @@ class ComparisonTest(unittest.TestCase):
         self.grid[-1] = (25, 13, 2)
         with self.assertRaisesRegex(ValueError, "63"):
             reader.compare(Path("runs"), [0])
+
+    def test_check_partial_and_complete(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            args = ["--check", "--root", "runs/native", "--csv", tmp]
+            with patch.object(reader, "progress", return_value=[0]):
+                reader.main(args)
+            self.assertFalse((Path(tmp) / "gdbm_comparison.csv").exists())
+            with (Path(tmp) / "gdbm_by_seed.csv").open() as f:
+                self.assertEqual([r["seeds"] for r in csv.DictReader(f)], ["0"])
+            with patch.object(reader, "progress", return_value=[0, 1]):
+                reader.main(args)
+            with (Path(tmp) / "gdbm_comparison.csv").open() as f:
+                self.assertEqual([r["seeds"] for r in csv.DictReader(f)], ["0,1"])
+            with (Path(tmp) / "gdbm_by_seed.csv").open() as f:
+                self.assertEqual([r["seeds"] for r in csv.DictReader(f)], ["0", "1"])
+
+    def test_progress_requires_all_regimes_and_exact_grid(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            with patch.object(reader, "GRID", {(23, 6, 0)}):
+                for method in reader.METHODS:
+                    run = root / "native" / f"{method}_seed_0"
+                    run.mkdir(parents=True)
+                    (run / "evaluation_settings_different.json").touch()
+                    (run / f"selected_layers_{method}.json").touch()
+                    for folder in reader.FOLDERS.values():
+                        path = run / folder / "AT_L23__AP_L6__C_L0"
+                        path.mkdir(parents=True)
+                        (path / "metrics.json").touch()
+                        (path.parent / "eval_settings.json").touch()
+                self.assertEqual(reader.progress(root, [0, 1]), [0])
+                path.rename(path.with_name("AT_L23__AP_L5__C_L0"))
+                self.assertEqual(reader.progress(root, [0, 1]), [])
