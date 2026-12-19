@@ -40,8 +40,13 @@ bash submit_mcqa_masks.sh pca --pca-rank 512
 bash submit_mcqa_masks.sh sae
 ```
 
-Each method has its own training array, one CPU selection job after both
-seeds succeed, and an evaluation array after selection succeeds. GPU tasks
+DBM uses an aftercorr dependency. Each seed selects layers using its own
+controlled CAL scores and evaluates immediately once its GPU is available.
+Results stay in the standard dbm_seed_0 and dbm_seed_1 folders. The two
+seeds may select different grids. PLOT retains joint selection after both seeds.
+To switch existing default DBM arrays while the joint jobs are still pending,
+run `bash submit_dbm_seed0.sh TRAIN_ID [TRAIN_ID ...]` once. It checks
+the dependencies and replaces only pending joint selection and evaluation jobs. GPU tasks
 request one H200 or A100 each with a 12-hour limit. This is a scheduler
 limit, not a runtime estimate. The launcher follows the Tufts setup in
 `run_mcqa_dim_tufts.slurm`. Override `MCQA_ENV` for the GPU environment
@@ -49,7 +54,7 @@ and `MCQA_SELECT_PARTITION` if the CPU job needs a specific partition.
 Selection only uses Python 3 and the standard library. Avoid concurrent
 runs writing to the same method, basis, seed and result root.
 
-For separate stages, run the following commands in order. Wait for
+For joint selection across both seeds, run the following commands in order. Wait for
 each array to finish before selecting. Indices 0–4 are PLOT seeds 0–4,
 5–9 are DBM seeds 0–4. Specify the same basis, rank and paths at each stage.
 
@@ -156,7 +161,7 @@ Under `results_mcqa_masks/{native,pca_r512,pca_rfull,sae}/{method}_seed_{seed}/`
 * `run_manifest.json`, `summary.csv`, `trained_handles/` and for PLOT
   `coarse_layers.json` plus `stage_b/` record settings, CAL IIA and widths.
 * `cal_mean.csv` and `selected_layers_{method}.{json,csv}` record the
-  shared layer selection. Evaluation reads these saved choices.
+  layer selection for the requested seed(s). Evaluation reads these saved choices.
 * `eval_configs_controlled_different/`, `eval_configs_sensitive_different/`
   and `eval_invariance_different/` contain `config_summary.csv`,
   `all_config_metrics.csv` and per-triple `metrics.json`. Use the summary

@@ -19,12 +19,16 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 stage=${1:?Specify train, select, or eval}
 shift
 case "$stage" in
-  train|eval)
+  train|eval|select_eval)
     task=${SLURM_ARRAY_TASK_ID:?Use 0-4 for PLOT or 5-9 for DBM}
     [[ $task =~ ^[0-9]$ ]] || { echo "Invalid task $task" >&2; exit 1; }
     method=plot
     if ((task >= 5)); then method=dbm; fi
     set -- "$@" --methods "$method" --seeds "$((task % 5))"
+    if [[ $stage == select_eval ]]; then
+      python -u mcqa_mask_pipeline.py "$@" --stage select
+      stage=eval
+    fi
     ;;
   select)
     [[ -z "${SLURM_ARRAY_TASK_ID:-}" ]] || { echo 'Select once across seeds' >&2; exit 1; }

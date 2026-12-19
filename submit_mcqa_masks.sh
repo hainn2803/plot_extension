@@ -29,6 +29,13 @@ for method in "${methods[@]}"; do
   name="mcqa_${method}_${basis}"
   train=$(sbatch --parsable --array="$indices" --job-name="$name" run_mcqa_masks.slurm train "${opts[@]}")
   echo "$name train $train"
+  if [[ $method == dbm ]]; then
+    # Each array element waits only for its corresponding training task.
+    eval_id=$(sbatch --parsable --dependency="aftercorr:${train%%;*}" --kill-on-invalid-dep=yes \
+      --array="$indices" --job-name="${name}_eval" run_mcqa_masks.slurm select_eval "${opts[@]}")
+    echo "$name per-seed select + eval $eval_id"
+    continue
+  fi
   # Submit a CPU-only script without inheriting the GPU SBATCH directives.
   select=$(sbatch --parsable --dependency="afterok:${train%%;*}" --kill-on-invalid-dep=yes \
     --job-name="${name}_select" "${cpu[@]}" --mem=2G --time=00:10:00 \
