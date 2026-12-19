@@ -16,7 +16,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--stage", choices=("train", "select", "eval", "all"), default="all")
     p.add_argument("--methods", choices=("plot", "dbm"), nargs="+")
-    p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
+    p.add_argument("--seeds", type=int, nargs="+", help="Default 0 for DBM budget runs, otherwise 0 and 1")
     p.add_argument("--feature-basis", choices=("native", "identity", "pca", "sae"), default="native")
     p.add_argument("--pca-rank", help="Rank cap or full. Defaults to full for PLOT and standardized DBM")
     p.add_argument("--dbm-pca-mode", choices=("standardized", "legacy"),
@@ -25,7 +25,7 @@ def parse_args(argv=None):
     p.add_argument("--sae-id-template", default="layer_{layer}/width_16k/canonical")
     p.add_argument("--layers", default="all", help="all, comma-separated IDs or half-open ranges")
     p.add_argument("--threshold-pct", type=float, default=5., help="CAL IIA window in percentage points")
-    p.add_argument("--result-root", type=Path, default=Path("results_mcqa_masks"))
+    p.add_argument("--result-root", type=Path, help="Separate defaults for ordinary, Top-k and regularized DBM")
     p.add_argument("--data-path", default="randomized_copycolors_include_ap_at_no_distractor")
     p.add_argument("--train-size", "--ft-size", type=int, default=800)
     p.add_argument("--cal-size", type=int, default=400)
@@ -43,6 +43,13 @@ def parse_args(argv=None):
     dbm.add_argument("--train-batch-size", type=int, default=32)
     dbm.add_argument("--lr", type=float, default=.01)
     dbm.add_argument("--dbm-regularization", type=float, default=0.)
+    budget = dbm.add_mutually_exclusive_group()
+    budget.add_argument("--dbm-top-k", type=int,
+                        help="Select exactly K native, PCA or SAE features per site using a straight-through mask")
+    budget.add_argument("--dbm-targets", type=int, nargs="+",
+                        help="Tune positive sparsity penalties for these approximate active widths")
+    dbm.add_argument("--dbm-lambdas", type=float, nargs="+", help="Initial positive penalty grid")
+    dbm.add_argument("--dbm-refine", type=int, help="Rounds of log-scale refinement per target")
     plot = p.add_argument_group("PLOT")
     plot.add_argument("--plot-layer-top-k", type=int, default=6)
     plot.add_argument("--plot-use-shortlist", action="store_true", default=argparse.SUPPRESS,
@@ -65,8 +72,31 @@ def parse_args(argv=None):
     args = p.parse_args(argv)
     if args.feature_basis == "identity":
         args.feature_basis = "native"
+    budgeted = args.dbm_top_k is not None or args.dbm_targets is not None
+    if args.seeds is None:
+        args.seeds = [0] if budgeted else [0, 1]
+    if args.dbm_targets:
+        args.dbm_lambdas = args.dbm_lambdas or [.1, 1., 10., 100.]
+        args.dbm_refine = 2 if args.dbm_refine is None else args.dbm_refine
+        if (args.dbm_refine < 0 or any(not 0 < x < math.inf for x in args.dbm_lambdas)
+                or any(len(set(xs)) != len(xs) for xs in (args.dbm_lambdas, args.dbm_targets))):
+            p.error("Use distinct positive lambdas and targets and nonnegative --dbm-refine")
+    elif args.dbm_lambdas is not None or args.dbm_refine is not None:
+        p.error("--dbm-lambdas and --dbm-refine require --dbm-targets")
+    if args.result_root is None:
+        args.result_root = Path("results_mcqa_masks")
+        if args.dbm_targets:
+            args.result_root = Path("results_mcqa_dbm_sparse")
+        elif args.dbm_top_k is not None:
+            args.result_root = Path("results_mcqa_dbm_topk") / f"d{args.dbm_top_k}"
     if args.methods is None:
-        args.methods = ["dbm"] if args.feature_basis == "sae" else ["plot", "dbm"]
+        args.methods = ["dbm"] if args.feature_basis == "sae" or budgeted else ["plot", "dbm"]
+    if budgeted:
+        widths = args.dbm_targets or [args.dbm_top_k]
+        if min(widths) < 1 or args.methods != ["dbm"]:
+            p.error("DBM budgets require positive widths and DBM alone")
+        if args.dbm_regularization:
+            p.error("Choose either a fixed regularization coefficient or a DBM budget experiment")
     if args.feature_basis == "sae" and "plot" in args.methods:
         p.error("Gemma Scope SAE is available for DBM only")
     if args.batch_size is None:
@@ -77,7 +107,7 @@ def parse_args(argv=None):
             args.dbm_pca_mode = "standardized"
             # Queued pre-upgrade select/eval scripts use the old unversioned CLI.
             # Recognize an existing legacy manifest only for those read stages.
-            if args.stage in ("select", "eval") and "dbm" in args.methods:
+            if args.stage in ("select", "eval") and "dbm" in args.methods and not budgeted:
                 old = args.result_root / f"pca_r{args.pca_rank or '512'}"
                 new = args.result_root / f"pca_std_r{args.pca_rank or 'full'}"
                 def exists(directory):
@@ -96,6 +126,11 @@ def parse_args(argv=None):
             p.error("--pca-rank needs a positive integer or full")
     elif args.pca_rank is not None:
         p.error("--pca-rank requires --feature-basis pca")
+    if budgeted and args.feature_basis == "pca":
+        if args.dbm_pca_mode != "standardized":
+            p.error("DBM budget experiments use standardized PCA")
+        if max(widths) > min(2 * args.train_size - 1, args.pca_rank or math.inf):
+            p.error("DBM budget exceeds the available PCA width")
     if min(args.seeds) < 0 or any(len(set(xs)) != len(xs) for xs in (args.methods, args.seeds)):
         p.error("Use distinct methods and distinct nonnegative seeds")
     numbers = [args.train_size, args.cal_size, args.readout_train_size, args.readout_val_size,
@@ -175,6 +210,11 @@ def manifest_for(model, tokenizer, args, method, seed, layers, banks, shared):
         keys += ["sae_release", "sae_id_template"]
     if method == "dbm" and args.feature_basis == "pca" and args.dbm_pca_mode == "standardized":
         keys += ["dbm_pca_mode"]
+    if method == "dbm" and getattr(args, "dbm_top_k", None) is not None:
+        keys += ["dbm_top_k"]
+    if method == "dbm" and getattr(args, "dbm_targets", None):
+        keys.remove("dbm_regularization")  # Each cell records its fitted lambda separately.
+        keys += ["dbm_targets", "dbm_lambdas", "dbm_refine", "dbm_target"]
     # Compare actual selected pairs across reruns. Each seed samples its own banks.
     pairs = {v: [b["pairs"] for b in banks[v][:2]] for v in VARIABLES}
     pairs["factual"] = [bank["prompts"] for bank in shared]
@@ -247,12 +287,8 @@ def reuse_plot_cache(previous, root, manifest):
     print(f"[PLOT Stage B] reused {copied} cache files from {previous}", flush=True)
 
 
-def train_run(model, tokenizer, args, method, seed, banks, shared):
-    from mcqa_mask_training import PlotSearch, fit_cell
-    root = run_dir(args, method, seed)
+def ensure_manifest(root, manifest):
     root.mkdir(parents=True, exist_ok=True)
-    layers = layer_ids(args.layers, len(model.model.layers))
-    manifest = manifest_for(model, tokenizer, args, method, seed, layers, banks, shared)
     path = root / "run_manifest.json"
     if path.exists():
         if read_json(path) != manifest:
@@ -261,6 +297,22 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
         raise ValueError(f"Missing manifest for nonempty {root}")
     else:
         write_json(path, manifest)
+
+
+def train_run(model, tokenizer, args, method, seed, banks, shared):
+    from mcqa_mask_training import PlotSearch, fit_cell
+    if (method == "dbm" and args.feature_basis != "sae"
+            and max(args.dbm_targets or [args.dbm_top_k or 0]) > model.config.hidden_size):
+        raise ValueError("DBM budget exceeds the C/AT site width")
+    root = run_dir(args, method, seed)
+    layers = layer_ids(args.layers, len(model.model.layers))
+    manifest = manifest_for(model, tokenizer, args, method, seed, layers, banks, shared)
+    ensure_manifest(root, manifest)
+    if args.dbm_targets:
+        # The per-cell search is identical for every target within this sweep.
+        params = dict(manifest["params"])
+        params.pop("dbm_target")
+        ensure_manifest(args.sweep_dir, dict(manifest, params=params))
     search = None
     if method == "plot":
         search = PlotSearch(model, tokenizer, banks, args, seed)
@@ -298,9 +350,16 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
             write_csv(root / "summary.csv", summary)
 
 
+class NoOrderedGrid(ValueError):
+    """No admissible ordered triple survived the requested CAL window."""
+
+
 def select_layers(args, method):
     # Only legacy PLOT runs used intersections and a CAL window across seeds.
     frozen = False
+    if method == "dbm" and (args.dbm_top_k is not None or args.dbm_targets) and len(args.seeds) > 1:
+        return [select_layers(argparse.Namespace(**dict(vars(args), seeds=[seed])), method)
+                for seed in args.seeds]
     if method == "plot":
         manifests = [read_json(run_dir(args, method, seed) / "run_manifest.json") for seed in args.seeds]
         modes = {(m.get("version", 1), frozen_plot(m)) for m in manifests}
@@ -314,6 +373,9 @@ def select_layers(args, method):
     for seed in args.seeds:
         root = run_dir(args, method, seed)
         manifest = read_json(root / "run_manifest.json")
+        if method == "dbm" and (manifest["params"].get("dbm_top_k") != args.dbm_top_k or
+                                manifest["params"].get("dbm_target") != getattr(args, "dbm_target", None)):
+            raise ValueError(f"DBM budget mismatch in {root}")
         if (manifest["method"], manifest["seed"], manifest["feature_basis"], manifest["pca_rank"]) != (
                 method, seed, args.feature_basis, args.pca_rank):
             raise ValueError(f"Unexpected method, seed or basis in {root}")
@@ -329,6 +391,11 @@ def select_layers(args, method):
             for row in csv.DictReader(f):
                 key = row["variable"], int(row["layer"])
                 score = float(row["cal_iia"])
+                if args.dbm_top_k is not None and int(row["width"]) != args.dbm_top_k:
+                    raise ValueError(f"Incorrect Top-k width for {key} in {root}")
+                if args.dbm_targets and (int(row["target_width"]) != args.dbm_target
+                                         or not 0 < float(row["dbm_lambda"]) < math.inf):
+                    raise ValueError(f"Invalid sparse DBM selection for {key} in {root}")
                 if int(row["seed"]) != seed or key not in expected or not 0 <= score <= 1:
                     raise ValueError(f"Invalid or duplicate CAL result {row} in {root}")
                 for path in handle_paths(root, *key):
@@ -358,9 +425,13 @@ def select_layers(args, method):
         if frozen:
             raise ValueError(f"Frozen PLOT layers {selected} do not satisfy C < AP < AT. "
                              "IF evaluation requires this order. No layers were reselected.")
-        raise ValueError(f"No C < AP < AT configurations within {args.threshold_pct} pp: {selected}")
+        raise NoOrderedGrid(f"No C < AP < AT configurations within {args.threshold_pct} pp: {selected}")
     choice = dict(method=method, feature_basis=args.feature_basis, seeds=args.seeds, layers=selected,
                   threshold_pct=None if frozen else args.threshold_pct, configs=triples, summary_sha256=hashes)
+    if args.dbm_top_k is not None:
+        choice["dbm_top_k"] = args.dbm_top_k
+    if args.dbm_targets:
+        choice["dbm_target"] = args.dbm_target
     for seed in args.seeds:
         root = run_dir(args, method, seed)
         write_csv(root / "cal_mean.csv", rows)
@@ -377,6 +448,10 @@ def evaluate(model, tokenizer, args, method, seed):
     choice = read_json(root / f"selected_layers_{method}.json")
     manifest = read_json(root / "run_manifest.json")
     if (choice["method"] != method or seed not in choice["seeds"]
+            or manifest["params"].get("dbm_top_k") != args.dbm_top_k
+            or choice.get("dbm_top_k") != args.dbm_top_k
+            or manifest["params"].get("dbm_target") != getattr(args, "dbm_target", None)
+            or choice.get("dbm_target") != getattr(args, "dbm_target", None)
             or manifest["model"] != model.config._name_or_path or manifest["seed"] != seed
             or manifest["feature_basis"] != args.feature_basis or manifest["pca_rank"] != args.pca_rank
             or manifest["output_space"] != args.output_space or manifest["data"] != dataset_stamp(args.data_path)
@@ -392,19 +467,16 @@ def load_model(args):
     return load_gemma_model(args.device)
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    if args.stage != "select":
-        from mcqa_gradual_das import set_seed
-        model, tokenizer = load_model(args)
-        model.eval().requires_grad_(False)
+def run_stages(args, model, tokenizer):
     if args.stage in ("train", "all"):
+        from mcqa_gradual_das import set_seed
         from mcqa_mask_training import controlled_banks
         for seed in args.seeds:
             set_seed(seed)
             banks, shared = controlled_banks(model, tokenizer, args, seed)
             for method in args.methods:
                 train_run(model, tokenizer, method_args(args, method), method, seed, banks, shared)
+            del banks, shared
     if args.stage in ("select", "all"):
         for method in args.methods:
             select_layers(method_args(args, method), method)
@@ -412,6 +484,33 @@ def main(argv=None):
         for seed in args.seeds:
             for method in args.methods:
                 evaluate(model, tokenizer, method_args(args, method), method, seed)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    model = tokenizer = None
+    if args.stage != "select":
+        model, tokenizer = load_model(args)
+        model.eval().requires_grad_(False)
+    if args.dbm_top_k is None and not args.dbm_targets:
+        return run_stages(args, model, tokenizer)
+    failures = []
+    for seed in args.seeds:
+        for target in args.dbm_targets or [None]:
+            single = argparse.Namespace(**dict(vars(args), seeds=[seed]))
+            if target is not None:
+                single.dbm_target = target
+                single.result_root = args.result_root / f"target{target}"
+                relative = run_dir(args, "dbm", seed).relative_to(args.result_root)
+                single.sweep_dir = args.result_root / "sweep" / relative
+            print(f"[DBM seed {seed}] {single.feature_basis} {single.result_root}", flush=True)
+            try:
+                run_stages(single, model, tokenizer)
+            except NoOrderedGrid as exc:
+                failures.append(f"{single.result_root} seed={seed}: {exc}")
+                print(failures[-1], flush=True)
+    if failures:
+        raise NoOrderedGrid("\n".join(failures))
 
 
 if __name__ == "__main__":

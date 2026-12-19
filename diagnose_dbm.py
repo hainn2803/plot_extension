@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 
 import mcqa_mask_pipeline as pipeline
-from mcqa_dbm import collect_source_states, fit_site_pca, mask_accuracy
+from mcqa_dbm import collect_source_states, fit_site_pca, hard_mask, mask_accuracy
 from mcqa_gradual_das import set_seed
 from mcqa_mask_training import controlled_banks, POSITIONS
 
@@ -17,7 +17,7 @@ def compare(model, tokenizer, banks, args, ckpt):
     bs = args.batch_size
     donor = collect_source_states(model, bank, layer, pos, bs)
     logits = ckpt["mask_logits"].float()
-    hard = logits > 0
+    hard = hard_mask(logits, ckpt.get("dbm_top_k"))
     epoch = ckpt["best_epoch"]
     temp = next(x["temperature"] for x in ckpt["history"] if x["epoch"] == epoch)
     if not torch.equal(hard, ckpt["gate"]) or not 0 < temp or not torch.isfinite(logits).all():

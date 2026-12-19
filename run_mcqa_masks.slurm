@@ -19,10 +19,13 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 stage=${1:?Specify a pipeline stage}
 shift
 case "$stage" in
-  all)
-    seed=${SLURM_ARRAY_TASK_ID:?Use one array task per PLOT seed}
-    [[ $seed =~ ^[0-4]$ ]] || { echo "Invalid PLOT seed $seed" >&2; exit 1; }
-    set -- "$@" --methods plot --seeds "$seed"
+  all|dbm_all)
+    seed=${SLURM_ARRAY_TASK_ID:?Use one array task per seed}
+    [[ $seed =~ ^[0-4]$ ]] || { echo "Invalid seed $seed" >&2; exit 1; }
+    method=plot
+    if [[ $stage == dbm_all ]]; then method=dbm; fi
+    stage=all
+    set -- "$@" --methods "$method" --seeds "$seed"
     ;;
   train|eval|select_eval)
     task=${SLURM_ARRAY_TASK_ID:?Use 0-4 for PLOT or 5-9 for DBM}

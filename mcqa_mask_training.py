@@ -6,7 +6,7 @@ import random
 import torch
 
 from mcqa_dbm import (
-    collect_source_states, fit_dbm_pca, fit_site_pca, gate_to_basis, mask_accuracy,
+    collect_source_states, fit_dbm_pca, fit_site_pca, gate_to_basis, hard_mask, mask_accuracy,
     run_mask_intervention, slice_mask_bank, train_dbm,
 )
 from mcqa_plot import (
@@ -258,8 +258,16 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
         if search is not None:
             components = search.components(layer, var, root)
         elif args.dbm_pca_mode == "standardized":
-            components = fit_dbm_pca(model, banks[var][0], var, layer, pos,
-                                     args.pca_rank, args.batch_size)
+            axes = args.sweep_dir / f"{var}_L{layer}" / "pcs.pt" if args.dbm_targets else None
+            if axes is not None and axes.is_file():
+                components = torch.load(axes, map_location="cpu", weights_only=True)
+            else:
+                if axes is not None and any(axes.parent.glob("lambda_*.pt")):
+                    raise ValueError(f"Missing PCA axes for cached masks at {axes}")
+                components = fit_dbm_pca(model, banks[var][0], var, layer, pos,
+                                         args.pca_rank, args.batch_size)
+                if axes is not None:
+                    save_tensor(axes, components)
             # Retain the exact axes, including any degenerate singular vectors.
             extra.update(pca_components=components, pca_fit="target_standardized_v1")
         else:
@@ -271,15 +279,20 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
         extra.update(sae_release=args.sae_release, sae_id=args.sae_id_template.format(layer=layer))
         sae = load_sae(args.sae_release, extra["sae_id"], next(model.parameters()).device)
         components = SaeSite(sae, len(pos) if isinstance(pos, list) else 1)
+        if max(args.dbm_targets or [args.dbm_top_k or 0]) > components.feature_dim:
+            raise ValueError(f"DBM budget exceeds the SAE feature dimension at {var} L{layer}")
 
     if search is not None:
         info = dict(search.winners[var, layer])
         info["basis"] = gate_to_basis(info["gate"], components)
+    elif args.dbm_targets:
+        from mcqa_dbm_sparse import fit_sparse
+        info = fit_sparse(model, tokenizer, banks, args, seed, layer, var, pos, components)
     else:
         info = train_dbm(model, tokenizer, banks[var][0], banks[var][1], layer, var,
                          pos, args.epochs, args.lr, args.train_batch_size, args.batch_size,
                          seed, output_space=args.output_space, components=components,
-                         regularization_coefficient=args.dbm_regularization)
+                         regularization_coefficient=args.dbm_regularization, top_k=args.dbm_top_k)
     info.update(method="plot" if search is not None else "dbm", layer=layer, variable=var,
                 token_position=pos, seed=seed, feature_basis=args.feature_basis,
                 output_space=args.output_space, **extra)
@@ -296,6 +309,16 @@ def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, sear
         save_tensor(handle, info)
     else:
         info = torch.load(handle, map_location="cpu", weights_only=False)
+    if search is None and args.dbm_top_k is not None:
+        k = args.dbm_top_k
+        if (info.get("dbm_top_k") != k or info["subspace_dim"] != k
+                or (args.feature_basis != "sae" and info["basis"].shape[1] != k)
+                or not torch.equal(info["gate"], hard_mask(info["mask_logits"], k))):
+            raise ValueError(f"Invalid Top-k DBM checkpoint at {handle}")
+    if args.dbm_targets and (info.get("target_width") != args.dbm_target
+                             or not 0 < info["dbm_lambda"] < float("inf")
+                             or not torch.equal(info["gate"], hard_mask(info["mask_logits"]))):
+        raise ValueError(f"Invalid regularized DBM checkpoint at {handle}")
     if not probe.is_file():
         tmp = probe.with_suffix(".pt.tmp")
         tmp.unlink(missing_ok=True)
@@ -307,10 +330,13 @@ def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, sear
         "plot" if search is not None else "dbm", readout["basis_sha256"]):
         raise ValueError(f"Checkpoint/readout mismatch at {handle}")
     selected = info.get("selected", {})
+    if search is None and args.dbm_top_k is not None:
+        selected = {"top_k": args.dbm_top_k}
     if search is not None and selected != search.winners[var, layer]["selected"]:
         raise ValueError(f"Stale Stage B handle at {handle}")
     return dict(variable=var, layer=layer, seed=seed, cal_iia=info["cal_iia"],
                 readout_cal_acc=readout["readout_cal_acc"], best_epoch=info.get("best_epoch", ""),
                 width=info["subspace_dim"], feature_dim=info["gate"].numel(),
+                **({k: info[k] for k in ("target_width", "dbm_lambda")} if args.dbm_targets else {}),
                 **{k: selected.get(k, "") for k in ("block_size", "top_k", "strength")},
                 **({k: selected.get(k, "") for k in ("epsilon", "num_bands")} if search else {}))

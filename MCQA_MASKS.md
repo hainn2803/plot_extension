@@ -7,6 +7,65 @@ Keep your local `mcqa_constants.py` (`NUM_CHOICES = 4`, `MODEL_NAME = "google/ge
 On a fresh installation with no data, run `python mcqa_generation.py` once.
 The constants, datasets and result folders are gitignored.
 
+### DBM at 64 and 128 features, seed 0
+
+Run the two experiments independently from the repository root.
+
+```bash
+bash submit_dbm_topk.sh 0
+bash submit_dbm_sparse.sh 0
+```
+
+Both commands default to seed 0 only. Each task requests one GPU for up to
+12 hours and runs training, layer selection and evaluation in that order.
+No task waits for another basis. The original DBM and GDBM runs are untouched.
+
+| Experiment | Tasks | Output roots |
+| --- | ---: | --- |
+| DBM Top-k | 6, one per basis and k | `results_mcqa_dbm_topk/d{64,128}` |
+| DBM with a sparsity penalty | 3, one per basis sharing trials across both targets | `results_mcqa_dbm_sparse/target{64,128}` |
+
+Each root contains `{native,pca_std_rfull,sae}/dbm_seed_0/`. A mask selects
+native coordinates, standardized PCA directions fitted on TRAIN, or frozen
+Gemma Scope 16k latent indices. AP has a single budget across its four
+positions. SAE width counts selected indices, which can be inactive on a
+given prompt. These feature counts do not imply equal linear subspace rank.
+
+**Top-k** (`--dbm-top-k`) is a constrained DBM variant. Rank logits across
+the entire site and enable exactly k features in the forward pass, CAL
+and TEST. Training uses a sigmoid straight-through gradient and zero
+sparsity penalty. Small seeded jitter breaks ties at initialization.
+
+**Regularized DBM** (`--dbm-targets 64 128`) trains the usual sigmoid mask
+with output CE plus lambda times the mean gate. The hard mask keeps positive
+logits. For each variable and layer, try lambdas 0.1, 1, 10 and 100, then
+refine for two rounds using geometric midpoints or tenfold expansion.
+Each trial keeps its highest hard-mask CAL IIA epoch. For each target, take
+the trial closest in width, breaking ties by higher CAL IIA and then smaller
+lambda. The actual width can differ from the target, even reaching zero.
+Report `width` and `dbm_lambda` from `summary.csv`. The full search is under
+`results_mcqa_dbm_sparse/sweep/<basis>/dbm_seed_0/<variable>_L<layer>/trials.csv`.
+
+Both experiments use 10 epochs per fit and scan all 26 layers for C, AP
+and AT on the existing Controlled TRAIN and CAL banks (800 and 400 pairs
+per variable). For each basis and budget separately, retain layers within
+5 percentage points of each variable's best CAL IIA, inclusive. Evaluate
+all triples in `selected_layers_dbm.csv` satisfying C < AP < AT on Controlled,
+Sensitive and Invariance with IIA and all IF metrics, using different-value
+recipients. An empty grid is reported as an error. Sparse runs still try
+the other target.
+
+The sparse sweep costs 4–8 fits per cell. After a timeout, rerun the
+interrupted task, e.g. `bash submit_dbm_sparse.sh 0 sae` or
+`bash submit_dbm_topk.sh 0 64 pca`. Completed trials and handles are reused.
+To inspect the four output roots, run
+
+```bash
+for root in results_mcqa_dbm_topk/d{64,128} results_mcqa_dbm_sparse/target{64,128}; do
+    python read_mcqa_masks.py --root "$root" --method dbm --seeds 0 --all-metrics --csv "$root/report"
+done
+```
+
 ### Gradual DBM on the 63 native DBM configurations
 
 To run **seed 1 alone at both loss weights**, submit once from the repo root.

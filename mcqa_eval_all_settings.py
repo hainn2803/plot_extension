@@ -262,6 +262,10 @@ def get_handle(paths, layer, var, device, dim, seed, mask_method=None, feature_b
         expected = "dbm" if mask_method in GDBM_VARIANTS and var == "AT" else mask_method
         if info["method"] != expected or info["feature_basis"] != feature_basis:
             raise ValueError(f"Wrong mask method or feature basis: {cp}")
+        if mask_method == "dbm" and dim is not None:
+            if (info.get("dbm_top_k") != dim or info["subspace_dim"] != dim
+                    or int(info["gate"].sum()) != dim):
+                raise ValueError(f"Wrong DBM Top-k budget: {cp}")
     use_gate = feature_basis == "sae" or info.get("basis_format") == "native_gate_v1"
     tensor = info["gate"] if use_gate else info["basis"]
     basis_hash = hashlib.sha256(tensor.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
@@ -461,7 +465,7 @@ def evaluate_masks(model, tokenizer, root, method, configs, args):
     options = argparse.Namespace(**vars(args))
     options.run_dir = root
     options.bank_dir = root / "evaluation_banks_different"
-    options.dim = None
+    options.dim = getattr(args, "dbm_top_k", None) if method == "dbm" else None
     _evaluate(model, tokenizer, [(method, root)], configs, plans, options, mask_method=method)
 
 
@@ -523,6 +527,8 @@ def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None, d
                 "recipient_conditions": list(conditions), "layers": configs}
     if mask_method:
         settings.update(method=mask_method, feature_basis=args.feature_basis)
+        if getattr(args, "dbm_target", None) is not None:
+            settings["dbm_target"] = args.dbm_target
     for reference in dbm_references:
         path = reference / "evaluation_settings_different.json"
         if path.is_file():

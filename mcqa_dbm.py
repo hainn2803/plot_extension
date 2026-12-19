@@ -201,10 +201,29 @@ def mask_accuracy(model, tokenizer, bank, source_states, gate, layer, token_posi
     return correct / len(target)
 
 
+def hard_mask(logits, top_k=None):
+    """Rank the complete site, including all four AP positions, with reproducible ties."""
+    if top_k is None:
+        return logits > 0
+    if logits.ndim != 1 or type(top_k) is not int or not 1 <= top_k <= logits.numel():
+        raise ValueError(f"Expected 1 <= DBM top-k <= {logits.numel()}, got {top_k}")
+    order = logits.detach().argsort(descending=True, stable=True)
+    return torch.zeros_like(logits, dtype=torch.bool).index_fill_(0, order[:top_k], True)
+
+
+def training_mask(logits, temperature, top_k=None):
+    """For fixed budgets use a binary forward pass and a sigmoid straight-through gradient."""
+    soft = torch.sigmoid(logits / temperature)
+    if top_k is None:
+        return soft
+    return hard_mask(logits, top_k).to(soft.dtype) + (soft - soft.detach())
+
+
 def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, token_position,
               epochs, lr, train_batch_size, eval_batch_size, seed, *, output_space="full",
               regularization_coefficient=0., components=None,
-              temperature_start=1., temperature_end=.01):
+              temperature_start=1., temperature_end=.01, top_k=None,
+              source_states=None, build_basis=True):
     """Learn one independent DBM gate and select the best hard-mask CAL epoch."""
     _check_family(train_bank, variable)
     _check_family(validation_bank, variable)
@@ -214,14 +233,18 @@ def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, to
         raise ValueError("Learning rate and temperatures must be finite and positive")
     if not math.isfinite(regularization_coefficient) or regularization_coefficient < 0:
         raise ValueError("DBM regularization must be finite and nonnegative")
+    if top_k is not None and regularization_coefficient:
+        raise ValueError("Top-k DBM requires zero sparsity penalty")
     n = len(train_bank["base_input_ids"])
     if not n:
         raise ValueError("DBM training bank is empty")
     set_seed(seed)
     model.eval().requires_grad_(False)
     device = next(model.parameters()).device
-    train_source = collect_source_states(model, train_bank, layer, token_position, eval_batch_size)
-    cal_source = collect_source_states(model, validation_bank, layer, token_position, eval_batch_size)
+    if source_states is None:
+        source_states = tuple(collect_source_states(model, bank, layer, token_position, eval_batch_size)
+                              for bank in (train_bank, validation_bank))
+    train_source, cal_source = source_states
     labels = answer_label_ids(tokenizer)
     output_ids = output_label_ids(labels, output_space)
     targets = train_bank["intervention_targets"][f"Y_after_{variable}_intervene"]
@@ -233,7 +256,11 @@ def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, to
     else:
         components = components.to(device)
         width = components.size(1)
-    mask_logits = torch.nn.Parameter(torch.zeros(width, device=device, dtype=torch.float32))
+    initial = torch.zeros(width, dtype=torch.float32)
+    if top_k is not None:
+        # Break initial ties without systematically choosing the first AP token or first PCs.
+        initial.uniform_(-1e-6, 1e-6, generator=torch.Generator().manual_seed(seed))
+    mask_logits = torch.nn.Parameter(initial.to(device))
     optimizer = torch.optim.AdamW([mask_logits], lr=lr, weight_decay=0.)
     total_steps = epochs * math.ceil(n / train_batch_size)
     step = 0
@@ -247,7 +274,7 @@ def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, to
             fraction = step / total_steps
             temperature = (1 - fraction) * temperature_start + fraction * temperature_end
             optimizer.zero_grad(set_to_none=True)
-            gate = torch.sigmoid(mask_logits / temperature)
+            gate = training_mask(mask_logits, temperature, top_k)
             logits = run_mask_intervention(model, slice_mask_bank(train_bank, ix), train_source[ix],
                                            gate, layer, output_ids, token_position, components)
             target = output_targets(targets[ix], labels, output_space, device)
@@ -259,7 +286,7 @@ def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, to
 
         if not math.isfinite(total_loss) or not torch.isfinite(mask_logits).all():
             raise FloatingPointError(f"Nonfinite DBM training at {variable} L{layer} epoch {epoch}")
-        hard = mask_logits.detach() > 0
+        hard = hard_mask(mask_logits.detach(), top_k)
         iia = mask_accuracy(model, tokenizer, validation_bank, cal_source, hard, layer,
                             token_position, variable, eval_batch_size, output_space, components)
         count = int(hard.sum())
@@ -271,9 +298,12 @@ def train_dbm(model, tokenizer, train_bank, validation_bank, layer, variable, to
             best_iia, best_epoch = iia, epoch
             best_logits = mask_logits.detach().cpu().clone()
 
-    gate = best_logits > 0
-    basis = None if is_sae else gate_to_basis(gate, components.cpu() if components is not None else None)
+    gate = hard_mask(best_logits, top_k)
+    basis = None
+    if build_basis and not is_sae:
+        basis = gate_to_basis(gate, components.cpu() if components is not None else None)
     return dict(method="dbm", variable=variable, layer=layer, token_position=token_position,
                 basis=basis, gate=gate, subspace_dim=int(gate.sum()), mask_logits=best_logits,
                 selected_feature_count=int(gate.sum()), best_epoch=best_epoch, seed=seed,
-                cal_iia=best_iia, history=history, output_space=output_space)
+                cal_iia=best_iia, history=history, output_space=output_space,
+                **({"dbm_top_k": top_k} if top_k is not None else {}))

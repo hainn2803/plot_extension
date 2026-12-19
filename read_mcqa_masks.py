@@ -68,6 +68,10 @@ def read_run(run, method, seed, detailed):
         print("  waiting for evaluation")
         return
     settings = load(settings_path)
+    budget = choice.get("dbm_top_k")
+    target = choice.get("dbm_target")
+    if method == "dbm" and (settings.get("dim") != budget or settings.get("dbm_target") != target):
+        raise ValueError("DBM budget differs from the current selection")
     if (settings["layers"] != [list(g) for g in grid] or settings["seed"] != seed
             or settings["method"] != method or settings["feature_basis"] != choice["feature_basis"]):
         raise ValueError("evaluation settings differ from active selection")
@@ -85,6 +89,8 @@ def read_run(run, method, seed, detailed):
             raise ValueError(f"{regime}: stale eval_settings.json")
         for path, triple in zip(paths, grid):
             rec = load(path)
+            if budget is not None and (rec["dim"] != budget or any(rec["widths"][v] != budget for v in VARS)):
+                raise ValueError(f"incorrect DBM Top-k width at {path}")
             if ((rec["at_layer"],rec["ap_layer"],rec["c_layer"]) != triple
                     or rec["seed"] != seed or rec["method"] != method
                     or rec["feature_basis"] != settings["feature_basis"]
@@ -95,6 +101,12 @@ def read_run(run, method, seed, detailed):
             records[regime, triple] = rec
     if len(records) != len(grid)*len(FOLDERS):
         return
+    if target is not None or budget is not None:
+        # Count a handle once even if its layer occurs in multiple triples.
+        for index, var in enumerate(reversed(VARS)):
+            widths = {g[index]: records["controlled", g]["widths"][var] for g in grid}
+            print(f"  {var} {'target' if target is not None else 'top-k'}={target or budget} "
+                  f"active by layer={widths}")
     for g in grid:
         if len({records[r, g]["signature"] for r in FOLDERS}) != 1:
             raise ValueError(f"mixed evaluation signatures for {g}")
@@ -187,7 +199,8 @@ def main():
                                     **{f"{v}.{m}_pct":x for (v,m),x in vals.items()}))
         if len(a.seeds)>1 and len(runs)==len(a.seeds):
             fields = ("model","version","output_space","controlled_size","extra_size","invariance_size","data_path")
-            if len({tuple(r[4][k] for k in fields) for r in runs}) == 1:
+            if len({(tuple(r[4][k] for k in fields), r[4].get("dim"), r[4].get("dbm_target"))
+                    for r in runs}) == 1:
                 report(basis, a.method, a.seeds, runs, rows)
             else:
                 print(f"{basis}: incompatible settings, skipping combined results")
