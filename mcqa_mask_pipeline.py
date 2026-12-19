@@ -43,6 +43,7 @@ def parse_args(argv=None):
     dbm.add_argument("--train-batch-size", type=int, default=32)
     dbm.add_argument("--lr", type=float, default=.01)
     dbm.add_argument("--dbm-regularization", type=float, default=0.)
+    dbm.add_argument("--reuse-dbm-trials", type=Path, help="Read compatible fixed-lambda fits from a previous sweep")
     budget = dbm.add_mutually_exclusive_group()
     budget.add_argument("--dbm-top-k", type=int,
                         help="Select exactly K native, PCA or SAE features per site using a straight-through mask")
@@ -97,6 +98,8 @@ def parse_args(argv=None):
             p.error("DBM budgets require positive widths and DBM alone")
         if args.dbm_regularization:
             p.error("Choose either a fixed regularization coefficient or a DBM budget experiment")
+    if args.reuse_dbm_trials and (budgeted or args.methods != ["dbm"] or args.dbm_regularization <= 0):
+        p.error("--reuse-dbm-trials requires DBM alone and a fixed positive lambda")
     if args.feature_basis == "sae" and "plot" in args.methods:
         p.error("Gemma Scope SAE is available for DBM only")
     if args.batch_size is None:
@@ -299,6 +302,24 @@ def ensure_manifest(root, manifest):
         write_json(path, manifest)
 
 
+def matching_trials(directory, manifest):
+    path = directory / "run_manifest.json"
+    if not path.is_file():
+        return None
+    saved = read_json(path)
+    params = dict(saved["params"])
+    lam = manifest["params"]["dbm_regularization"]
+    if lam not in params.pop("dbm_lambdas", []):
+        return None
+    params.pop("dbm_targets", None)
+    params.pop("dbm_refine", None)
+    params["dbm_regularization"] = lam
+    if dict(saved, params=params) != manifest:
+        print(f"[DBM] incompatible trial settings at {directory}, fitting from scratch", flush=True)
+        return None
+    return directory
+
+
 def train_run(model, tokenizer, args, method, seed, banks, shared):
     from mcqa_mask_training import PlotSearch, fit_cell
     if (method == "dbm" and args.feature_basis != "sae"
@@ -308,6 +329,9 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
     layers = layer_ids(args.layers, len(model.model.layers))
     manifest = manifest_for(model, tokenizer, args, method, seed, layers, banks, shared)
     ensure_manifest(root, manifest)
+    if args.reuse_dbm_trials:
+        directory = args.reuse_dbm_trials / root.parent.name / root.name
+        args.trial_dir = matching_trials(directory, manifest)
     if args.dbm_targets:
         # The per-cell search is identical for every target within this sweep.
         params = dict(manifest["params"])

@@ -11,7 +11,7 @@ import mcqa_mask_pipeline as pipeline
 
 
 class BudgetLauncherTests(unittest.TestCase):
-    def tasks(self, launcher):
+    def tasks(self, launcher, seed=0):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for script in (launcher, "run_mcqa_masks.slurm"):
@@ -22,19 +22,19 @@ class BudgetLauncherTests(unittest.TestCase):
                 path.write_text("#!/bin/bash\n" + body + "\n")
                 path.chmod(0o755)
             env = dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], SLURM_SUBMIT_DIR=tmp)
-            subprocess.run(["bash", launcher], env=env, cwd=root, check=True, capture_output=True)
+            subprocess.run(["bash", launcher, str(seed)], env=env, cwd=root, check=True, capture_output=True)
             for job in (root / "jobs").read_text().splitlines():
                 fields = job.split()
                 self.assertNotIn("--dependency", job)
                 self.assertNotIn("-d", fields)
-                self.assertEqual([s for s in fields if s.startswith("--array")], ["--array=0"])
+                self.assertEqual([s for s in fields if s.startswith("--array")], [f"--array={seed}"])
                 script = fields[fields.index("run_mcqa_masks.slurm"):]
                 self.assertEqual(script[1], "dbm_all")
                 argv = subprocess.check_output(["bash", *script], text=True, cwd=root,
-                                               env=dict(env, SLURM_ARRAY_TASK_ID="0")).splitlines()
+                                               env=dict(env, SLURM_ARRAY_TASK_ID=str(seed))).splitlines()
                 self.assertEqual(argv[:2], ["-u", "mcqa_mask_pipeline.py"])
                 args = pipeline.parse_args(argv[2:])
-                self.assertEqual((args.methods, args.stage, args.seeds), (["dbm"], "all", [0]))
+                self.assertEqual((args.methods, args.stage, args.seeds), (["dbm"], "all", [seed]))
                 self.assertEqual((args.epochs, args.layers, args.threshold_pct), (10, "all", 5))
                 if args.feature_basis == "pca":
                     self.assertEqual((args.dbm_pca_mode, args.pca_rank), ("standardized", None))
@@ -48,7 +48,7 @@ class BudgetLauncherTests(unittest.TestCase):
             self.assertEqual(a.result_root, Path("results_mcqa_dbm_topk") / f"d{a.dbm_top_k}")
 
     def test_sparse(self):
-        tasks = list(self.tasks("submit_dbm_sparse.sh"))
+        tasks = list(self.tasks("submit_dbm_targets.sh"))
         self.assertCountEqual([a.feature_basis for a in tasks], ["native", "pca", "sae"])
         for a in tasks:
             self.assertIsNone(a.dbm_top_k)
@@ -56,3 +56,14 @@ class BudgetLauncherTests(unittest.TestCase):
             self.assertEqual(a.dbm_targets, [64, 128])
             self.assertEqual(a.dbm_lambdas, [.1, 1., 10., 100.])
             self.assertEqual(a.dbm_refine, 2)
+
+    def test_fixed_lambda(self):
+        for seed in (0, 1):
+            jobs = list(self.tasks("submit_dbm_sparse.sh", seed))
+            self.assertCountEqual([(a.feature_basis, a.dbm_regularization) for a in jobs],
+                                  itertools.product(("native", "pca", "sae"), (.1, 1., 10., 100.)))
+            for a in jobs:
+                self.assertIsNone(a.dbm_targets)
+                self.assertIsNone(a.dbm_top_k)
+                self.assertIsNone(a.dbm_refine)
+                self.assertEqual(a.result_root, Path("results_mcqa_dbm_lambda") / f"lambda_{a.dbm_regularization:g}")

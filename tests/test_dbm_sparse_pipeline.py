@@ -85,3 +85,24 @@ class SparsePipelineTest(unittest.TestCase):
                     self.assertEqual(record["widths"], expected)
             with patch.object(sparse, "train_dbm", side_effect=AssertionError("retrained")):
                 pipe.main(args)
+
+            # A fixed-lambda run recovers only the requested lambda. Train the
+            # one missing cell and run independent selection and evaluation.
+            import mcqa_mask_training as training
+            sweep = Path(tmp) / "sweep"
+            (sweep / folder / "dbm_seed_0" / "C_L0" / "lambda_0.1.pt").unlink()
+            fixed = args[:args.index("--dbm-targets")]
+            fixed[fixed.index("--result-root") + 1] = str(Path(tmp) / "fixed")
+            fixed += ["--reuse-dbm-trials", str(sweep), "--dbm-regularization", "0.1"]
+            with patch.object(training, "train_dbm", wraps=training.train_dbm) as train:
+                pipe.main(fixed)
+                self.assertEqual(train.call_count, 1)
+                self.assertEqual(train.call_args.kwargs["regularization_coefficient"], 0.1)
+            run = Path(tmp) / "fixed" / folder / "dbm_seed_0"
+            with (run / "summary.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 9)
+            self.assertEqual({r["dbm_lambda"] for r in rows}, {"0.1"})
+            self.assertNotIn("target_width", rows[0])
+            for regime in MASK_FOLDERS.values():
+                self.assertTrue((run / regime / "AT_L2__AP_L1__C_L0" / "metrics.json").is_file())

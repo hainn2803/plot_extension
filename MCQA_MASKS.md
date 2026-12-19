@@ -7,13 +7,39 @@ Keep your local `mcqa_constants.py` (`NUM_CHOICES = 4`, `MODEL_NAME = "google/ge
 On a fresh installation with no data, run `python mcqa_generation.py` once.
 The constants, datasets and result folders are gitignored.
 
-### DBM at 64 and 128 features, seed 0
+### Fixed-lambda DBM sweep
+
+Run `bash submit_dbm_sparse.sh 0` for seed 0 or `bash submit_dbm_sparse.sh 1`
+for seed 1. Each submits 12 independent one-GPU jobs. An optional second
+argument (`native`, `pca` or `sae`) restricts the sweep to one basis.
+
+Each job fixes one lambda (0.1, 1, 10 or 100) across all 26 layers and
+C, AP and AT. Train DBM for 10 epochs on Controlled with the mean sigmoid
+gate penalty. Positive logits determine width, with no width target or
+refinement. For every fit keep the best hard-mask CAL IIA epoch. Within
+each job retain layers within 5 percentage points of each variable's best
+CAL IIA and evaluate every C < AP < AT triple on Controlled, Sensitive and
+Invariance with IIA, all IF metrics and different-value recipients.
+
+Compatible completed masks and PCA axes from `results_mcqa_dbm_sparse/sweep`
+are read only. Missing trials are trained. Each job builds its own readouts
+and writes `summary.csv` (including `dbm_lambda` and `width`), layer selection
+and test metrics in `results_mcqa_dbm_lambda/lambda_<lambda>/<basis>/dbm_seed_<seed>/`.
+
+```bash
+for lam in 0.1 1 10 100; do
+    root="results_mcqa_dbm_lambda/lambda_${lam}"
+    python read_mcqa_masks.py --root "$root" --method dbm --seeds 0 --all-metrics --csv "$root/report"
+done
+```
+
+### Separate DBM budget experiments at 64 and 128 features, seed 0
 
 Run the two experiments independently from the repository root.
 
 ```bash
 bash submit_dbm_topk.sh 0
-bash submit_dbm_sparse.sh 0
+bash submit_dbm_targets.sh 0
 ```
 
 Both commands default to seed 0 only. Each task requests one GPU for up to
@@ -56,7 +82,7 @@ recipients. An empty grid is reported as an error. Sparse runs still try
 the other target.
 
 The sparse sweep costs 4–8 fits per cell. After a timeout, rerun the
-interrupted task, e.g. `bash submit_dbm_sparse.sh 0 sae` or
+interrupted task, e.g. `bash submit_dbm_targets.sh 0 sae` or
 `bash submit_dbm_topk.sh 0 64 pca`. Completed trials and handles are reused.
 To inspect the four output roots, run
 

@@ -254,11 +254,28 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
     pos = POSITIONS[var]
     components = None
     extra = {}
+    trial = None
+    if getattr(args, "trial_dir", None):
+        directory = args.trial_dir / f"{var}_L{layer}"
+        path = directory / f"lambda_{args.dbm_regularization}.pt"
+        if path.is_file():
+            trial = torch.load(path, map_location="cpu", weights_only=True)
+            if ((trial["variable"], trial["layer"], trial["seed"], trial["dbm_lambda"],
+                 trial["token_position"], trial["output_space"]) !=
+                    (var, layer, seed, args.dbm_regularization, pos, args.output_space)
+                    or not torch.equal(trial["gate"], hard_mask(trial["mask_logits"]))
+                    or int(trial["gate"].sum()) != trial["subspace_dim"]):
+                raise ValueError(f"Invalid DBM cached trial {path}")
+            print(f"[DBM] reused {path}", flush=True)
     if args.feature_basis == "pca":
         if search is not None:
             components = search.components(layer, var, root)
         elif args.dbm_pca_mode == "standardized":
             axes = args.sweep_dir / f"{var}_L{layer}" / "pcs.pt" if args.dbm_targets else None
+            if trial is not None:
+                axes = directory / "pcs.pt"
+                if not axes.is_file():
+                    raise ValueError(f"Missing PCA axes for {path}")
             if axes is not None and axes.is_file():
                 components = torch.load(axes, map_location="cpu", weights_only=True)
             else:
@@ -282,7 +299,11 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
         if max(args.dbm_targets or [args.dbm_top_k or 0]) > components.feature_dim:
             raise ValueError(f"DBM budget exceeds the SAE feature dimension at {var} L{layer}")
 
-    if search is not None:
+    if trial is not None:
+        info = trial
+        if args.feature_basis != "sae":
+            info["basis"] = gate_to_basis(info["gate"], components)
+    elif search is not None:
         info = dict(search.winners[var, layer])
         info["basis"] = gate_to_basis(info["gate"], components)
     elif args.dbm_targets:
@@ -293,6 +314,8 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
                          pos, args.epochs, args.lr, args.train_batch_size, args.batch_size,
                          seed, output_space=args.output_space, components=components,
                          regularization_coefficient=args.dbm_regularization, top_k=args.dbm_top_k)
+    if search is None and args.dbm_regularization > 0:
+        info["dbm_lambda"] = args.dbm_regularization
     info.update(method="plot" if search is not None else "dbm", layer=layer, variable=var,
                 token_position=pos, seed=seed, feature_basis=args.feature_basis,
                 output_space=args.output_space, **extra)
@@ -338,5 +361,6 @@ def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, sear
                 readout_cal_acc=readout["readout_cal_acc"], best_epoch=info.get("best_epoch", ""),
                 width=info["subspace_dim"], feature_dim=info["gate"].numel(),
                 **({k: info[k] for k in ("target_width", "dbm_lambda")} if args.dbm_targets else {}),
+                **({"dbm_lambda": args.dbm_regularization} if search is None and args.dbm_regularization > 0 else {}),
                 **{k: selected.get(k, "") for k in ("block_size", "top_k", "strength")},
                 **({k: selected.get(k, "") for k in ("epsilon", "num_bands")} if search else {}))
