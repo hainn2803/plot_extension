@@ -32,7 +32,9 @@ class DBMPCA(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             common = ["--result-root", root, "--feature-basis", "pca"]
             args = parse_args(common)
-            self.assertEqual(run_dir(args, "plot", 0).parent.name, "pca_r512")
+            self.assertEqual(run_dir(args, "plot", 0).parent.name, "pca_rfull")
+            capped = parse_args(common + ["--methods", "plot", "--pca-rank", "512"])
+            self.assertEqual(run_dir(capped, "plot", 0).parent.name, "pca_r512")
             self.assertEqual(run_dir(args, "dbm", 0).parent.name, "pca_std_rfull")
             old = Path(root) / "pca_r512/dbm_seed_0"
             old.mkdir(parents=True)

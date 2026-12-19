@@ -9,8 +9,11 @@ from mcqa_dbm import (
     collect_source_states, fit_dbm_pca, fit_site_pca, gate_to_basis, mask_accuracy,
     run_mask_intervention, slice_mask_bank, train_dbm,
 )
-from mcqa_gradual_das import answer_label_ids
-from mcqa_plot import VARIABLES, coarse_shortlist, fit_plot, plot_candidates, plot_cost
+from mcqa_plot import (
+    VARIABLES, _transport, coarse_shortlist, plot_candidates, plot_cost, shared_epsilon,
+    signature_token_ids,
+)
+from mcqa_plot_pca import equal_band_ids, fit_plot_pca
 
 POSITIONS = {"C": "color", "AP": ["color_0", "color_1", "color_2", "color_3"], "AT": "last_token"}
 
@@ -67,7 +70,7 @@ class PlotSearch:
 
     def __init__(self, model, tokenizer, banks, args, seed):
         self.model, self.tokenizer, self.banks, self.args = model, tokenizer, banks, args
-        self.letters = answer_label_ids(tokenizer)
+        self.letters = signature_token_ids(tokenizer)
         self.indices, self.labels, self.factual = {}, {}, {}
         for var in VARIABLES:
             bank = banks[var][0]
@@ -104,7 +107,8 @@ class PlotSearch:
                 chunks.append(run_mask_intervention(
                     self.model, mini, sources[family][sl], gate, layer, self.letters,
                     pos, components).cpu())
-            out = torch.cat(chunks)
+            # Take the max over spaced/unspaced token variants before differencing.
+            out = torch.cat(chunks).reshape(-1, 26, 2).amax(-1)
             if mask is None:
                 self.factual[family] = out
             return out
@@ -122,70 +126,114 @@ class PlotSearch:
 
     @torch.no_grad()
     def coarse(self, layers):
-        # One column per depth. Each row uses that variable's prescribed
-        # MCQA site (including all four option tokens for AP).
+        # The upstream layer sweep has one joint transport per token position.
+        # Keep all abstract rows at each fixed site, then use the prescribed row.
         args = self.args
-        costs = torch.empty(len(VARIABLES), len(layers))
+        costs = torch.empty(len(VARIABLES), len(VARIABLES), len(layers))
         for col, layer in enumerate(layers):
-            for row, var in enumerate(VARIABLES):
+            for site, var in enumerate(VARIABLES):
                 width, fn = self.inputs(layer, var)
-                costs[row, col] = plot_cost(width, width, fn, self.labels,
-                                            args.plot_signature_mode)[row, 0]
+                costs[site, :, col] = plot_cost(width, width, fn, self.labels,
+                                                args.plot_signature_mode)[:, 0]
                 del fn
-            print(f"[PLOT Stage A] layer {layer} costs={costs[:, col].tolist()}", flush=True)
+            print(f"[PLOT Stage A] layer {layer} costs={costs[:, :, col].tolist()}", flush=True)
 
         def full_layer_iia(var, layer):
             return self.scorer(var, layer)(torch.ones(site_width(self.model, var)))
         return coarse_shortlist(layers, costs, args.plot_layer_epsilon, args.plot_layer_betas,
                                 args.plot_layer_top_k, full_layer_iia)
 
+    def components(self, layer, var, root):
+        if self.args.feature_basis != "pca":
+            return None
+        path = root / "stage_b" / f"{var}_L{layer}_components.pt"
+        if path.exists():
+            return torch.load(path, map_location="cpu", weights_only=True)
+        train = {v: self.banks[v][0] for v in VARIABLES}
+        pcs = fit_plot_pca(self.model, train, layer, POSITIONS[var], self.args.pca_rank,
+                           self.args.batch_size)
+        save_tensor(path, pcs)
+        return pcs
+
     @torch.no_grad()
-    def fine(self, layer, var, components, root):
+    def fine(self, layer, var, root):
+        """Retain a CAL winner per epsilon. No TEST data or probes enter the search."""
         args = self.args
+        components = self.components(layer, var, root)
+        width = site_width(self.model, var)
         pcs_sha256 = None
         if components is not None:
             pcs_sha256 = hashlib.sha256(components.numpy().tobytes()).hexdigest()
             components = components.to(next(self.model.parameters()).device)
-        evaluate = self.scorer(var, layer, components)
-        history, best, fn = [], None, None
-        for block in args.plot_block_sizes:
-            # Resume a long feature sweep without recomputing completed fits.
-            path = root / "stage_b" / f"{var}_L{layer}_b{block}.pt"
-            def cached(cache_file):
-                saved = torch.load(cache_file, map_location="cpu", weights_only=True)
-                if saved["pcs_sha256"] != pcs_sha256:
-                    raise ValueError(f"PCA changed since {cache_file}. Use a new result root.")
-                return saved
+            width = components.size(1)
+        resolutions = args.plot_block_sizes if components is None else args.plot_pca_bands
+        best, history = {}, []
+        fn = evaluate = None
+        def cached(path):
+            saved = torch.load(path, map_location="cpu", weights_only=True)
+            if saved["pcs_sha256"] != pcs_sha256:
+                raise ValueError(f"PCA changed since {path}. Use a fresh result root.")
+            return saved
 
+        for size in dict.fromkeys(min(n, width) for n in resolutions):
+            name = f"b{size}" if components is None else f"bands{size}"
+            path = root / "stage_b" / f"{var}_L{layer}_{name}.pt"
             if path.is_file():
-                fit = cached(path)
+                result = cached(path)
             else:
                 if fn is None:
-                    width, fn = self.inputs(layer, var, components)
-                print(f"[PLOT Stage B] {var} L{layer} width={width} block={block}", flush=True)
+                    _, fn = self.inputs(layer, var, components)
+                    evaluate = self.scorer(var, layer, components)
+                print(f"[PLOT Stage B] {var} L{layer} width={width} {name}", flush=True)
                 progress = path.with_suffix(".progress")
                 resume = cached(progress) if progress.exists() else None
 
                 def save_progress(state):
                     save_tensor(progress, dict(state, pcs_sha256=pcs_sha256))
 
-                fit = fit_plot(width, block, fn, self.labels, epsilon=args.plot_epsilon,
-                               resume=resume, save_progress=save_progress,
-                               beta=args.plot_beta, signature_mode=args.plot_signature_mode)
-                fit["pcs_sha256"] = pcs_sha256
-                save_tensor(path, fit)
+                partition = {}
+                if components is not None:
+                    partition = dict(num_bands=size, block_ids=equal_band_ids(width, size))
+                block = size if components is None else width // size
+                cost = plot_cost(width, block, fn, self.labels, args.plot_signature_mode,
+                                 resume=resume, save_progress=save_progress,
+                                 block_ids=partition.get("block_ids"))
+                # One signature collection per resolution for all epsilons.
+                winners, rows, scores = {}, [], {}
+                for eps in args.plot_epsilon:
+                    fit = dict(hidden_size=width, block_size=block, epsilon=eps,
+                               signature_mode=args.plot_signature_mode, beta=args.plot_beta,
+                               cost=cost, transport=_transport(cost, eps, args.plot_beta), **partition)
+                    for gate, meta in plot_candidates(fit, var, args.plot_top_k, args.plot_strengths):
+                        # Different epsilons can produce exactly the same gate, especially k=1.
+                        key = gate.numpy().tobytes()
+                        if key not in scores:
+                            scores[key] = evaluate(gate)
+                        score = scores[key]
+                        if not 0 <= score <= 1:
+                            raise ValueError(f"Invalid {var} CAL IIA: {score}")
+                        rows.append(dict(meta, width=int((gate > 0).sum()), cal_iia=score))
+                        if eps not in winners or score > winners[eps]["cal_iia"]:
+                            winners[eps] = dict(cal_iia=score, gate=gate, selected=meta, fit=fit,
+                                                subspace_dim=rows[-1]["width"])
+                result = dict(pcs_sha256=pcs_sha256, winners=winners, history=rows)
+                save_tensor(path, result)
                 progress.unlink(missing_ok=True)
-            for gate, meta in plot_candidates(fit, var, args.plot_top_k, args.plot_strengths):
-                score = evaluate(gate)
-                if not 0 <= score <= 1:
-                    raise ValueError(f"Invalid {var} CAL IIA: {score}")
-                history.append(dict(meta, width=int((gate > 0).sum()), cal_iia=score))
-                if best is None or score > best["cal_iia"]:
-                    best = dict(cal_iia=score, gate=gate, selected=meta, fit=fit,
-                                subspace_dim=history[-1]["width"])
-        best.update(basis=gate_to_basis(best["gate"], components.cpu() if components is not None else None),
-                    train_indices=self.indices, history=history)
+            history.extend(result["history"])
+            for eps, record in result["winners"].items():
+                if eps not in best or record["cal_iia"] > best[eps]["cal_iia"]:
+                    best[eps] = record
+        for record in best.values():
+            record.update(history=history, train_indices=self.indices)
         return best
+
+    def prepare(self, layers, root):
+        candidates = {v: self.fine(layers[v], v, root) for v in VARIABLES}
+        epsilon, trials = shared_epsilon(candidates, self.args.plot_epsilon)
+        self.winners = {v: candidates[v][epsilon] for v in VARIABLES}
+        print(f"[PLOT Stage B] shared epsilon={epsilon} layers={layers}", flush=True)
+        return dict(epsilon=epsilon, trials=trials, layers=layers,
+                    selected={v: x["selected"] for v, x in self.winners.items()})
 
 
 def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
@@ -193,7 +241,9 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
     components = None
     extra = {}
     if args.feature_basis == "pca":
-        if search is None and args.dbm_pca_mode == "standardized":
+        if search is not None:
+            components = search.components(layer, var, root)
+        elif args.dbm_pca_mode == "standardized":
             components = fit_dbm_pca(model, banks[var][0], var, layer, pos,
                                      args.pca_rank, args.batch_size)
             # Retain the exact axes, including any degenerate singular vectors.
@@ -209,7 +259,8 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
         components = SaeSite(sae, len(pos) if isinstance(pos, list) else 1)
 
     if search is not None:
-        info = search.fine(layer, var, components, root)
+        info = dict(search.winners[var])
+        info["basis"] = gate_to_basis(info["gate"], components)
     else:
         info = train_dbm(model, tokenizer, banks[var][0], banks[var][1], layer, var,
                          pos, args.epochs, args.lr, args.train_batch_size, args.batch_size,
@@ -242,7 +293,10 @@ def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, sear
         "plot" if search is not None else "dbm", readout["basis_sha256"]):
         raise ValueError(f"Checkpoint/readout mismatch at {handle}")
     selected = info.get("selected", {})
+    if search is not None and selected != search.winners[var]["selected"]:
+        raise ValueError(f"Stale Stage B handle at {handle}")
     return dict(variable=var, layer=layer, seed=seed, cal_iia=info["cal_iia"],
                 readout_cal_acc=readout["readout_cal_acc"], best_epoch=info.get("best_epoch", ""),
                 width=info["subspace_dim"], feature_dim=info["gate"].numel(),
-                **{k: selected.get(k, "") for k in ("block_size", "top_k", "strength")})
+                **{k: selected.get(k, "") for k in ("block_size", "top_k", "strength")},
+                **({k: selected.get(k, "") for k in ("epsilon", "num_bands")} if search else {}))

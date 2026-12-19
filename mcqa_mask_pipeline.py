@@ -17,7 +17,7 @@ def parse_args(argv=None):
     p.add_argument("--methods", choices=("plot", "dbm"), nargs="+")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
     p.add_argument("--feature-basis", choices=("native", "identity", "pca", "sae"), default="native")
-    p.add_argument("--pca-rank", help="Rank cap or full. Defaults to full for DBM and 512 for PLOT")
+    p.add_argument("--pca-rank", help="Rank cap or full. Defaults to full for PLOT and standardized DBM")
     p.add_argument("--dbm-pca-mode", choices=("standardized", "legacy"),
                    help="Per-target standardized PCA (default) or legacy pooled centered PCA")
     p.add_argument("--sae-release", default="gemma-scope-2b-pt-res-canonical")
@@ -33,7 +33,7 @@ def parse_args(argv=None):
     p.add_argument("--controlled-size", type=int, default=300)
     p.add_argument("--extra-size", type=int, default=300)
     p.add_argument("--invariance-size", type=int, default=300)
-    p.add_argument("--batch-size", "--eval-batch-size", type=int, default=32)
+    p.add_argument("--batch-size", "--eval-batch-size", type=int, help="64 for PLOT alone, 32 otherwise")
     p.add_argument("--device", default="cuda")
     p.add_argument("--output-space", choices=("full", "az"), default="full")
     p.add_argument("--force", action="store_true", help="Recompute TEST metrics")
@@ -44,13 +44,14 @@ def parse_args(argv=None):
     dbm.add_argument("--dbm-regularization", type=float, default=0.)
     plot = p.add_argument_group("PLOT")
     plot.add_argument("--plot-layer-top-k", type=int, default=6)
-    plot.add_argument("--plot-layer-epsilon", type=float, default=.5)
+    plot.add_argument("--plot-layer-epsilon", type=float, nargs="+", default=[.5, 1., 2., 4.])
     plot.add_argument("--plot-layer-betas", type=float, nargs="+", default=[.1, .3, 1., 3.])
     plot.add_argument("--reuse-coarse-root", type=Path, help="Reuse compatible saved Stage A from a prior result root")
-    plot.add_argument("--plot-block-sizes", "--plot-block-size", type=int, nargs="+", default=[16, 32, 64, 128, 256])
-    plot.add_argument("--plot-top-k", type=int, nargs="+", default=[1, 2, 4, 8])
-    plot.add_argument("--plot-strengths", type=float, nargs="+", default=[.5, 1., 2., 4., 8., 16.])
-    plot.add_argument("--plot-epsilon", type=float, default=1.)
+    plot.add_argument("--plot-block-sizes", "--plot-block-size", type=int, nargs="+", default=[16, 32, 48, 64, 128, 144, 192, 256, 288, 384, 576, 768])
+    plot.add_argument("--plot-pca-bands", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
+    plot.add_argument("--plot-top-k", type=int, nargs="+", default=[1, 2, 4])
+    plot.add_argument("--plot-strengths", type=float, nargs="+", default=[.5, 1., 2., 4.])
+    plot.add_argument("--plot-epsilon", type=float, nargs="+", default=[.5, 1., 2., 4.])
     plot.add_argument("--plot-beta", type=float, help="Optional UOT penalty in Stage B (default balanced)")
     plot.add_argument("--plot-train-size", type=int, default=0, help="Signature cap per TRAIN family, 0 for all")
     plot.add_argument("--plot-signature-mode", default="family_label_delta_norm",
@@ -62,6 +63,8 @@ def parse_args(argv=None):
         args.methods = ["dbm"] if args.feature_basis == "sae" else ["plot", "dbm"]
     if args.feature_basis == "sae" and "plot" in args.methods:
         p.error("Gemma Scope SAE is available for DBM only")
+    if args.batch_size is None:
+        args.batch_size = 64 if args.methods == ["plot"] else 32
     args.default_pca_rank = args.pca_rank is None
     if args.feature_basis == "pca":
         if args.dbm_pca_mode is None:
@@ -80,7 +83,7 @@ def parse_args(argv=None):
         if args.pca_rank == "full":
             args.pca_rank = None
         elif args.pca_rank is None:
-            args.pca_rank = 512 if args.dbm_pca_mode == "legacy" or args.methods == ["plot"] else None
+            args.pca_rank = 512 if args.dbm_pca_mode == "legacy" and "dbm" in args.methods else None
         elif args.pca_rank.isdecimal() and int(args.pca_rank) > 0:
             args.pca_rank = int(args.pca_rank)
         else:
@@ -92,7 +95,7 @@ def parse_args(argv=None):
     numbers = [args.train_size, args.cal_size, args.readout_train_size, args.readout_val_size,
                args.controlled_size, args.extra_size, args.invariance_size, args.batch_size,
                args.epochs, args.train_batch_size, args.lr, args.plot_layer_top_k,
-               args.plot_layer_epsilon, args.plot_epsilon, *args.plot_layer_betas,
+               *args.plot_layer_epsilon, *args.plot_epsilon, *args.plot_layer_betas, *args.plot_pca_bands,
                *args.plot_block_sizes, *args.plot_top_k, *args.plot_strengths]
     if args.plot_beta is not None:
         numbers.append(args.plot_beta)
@@ -106,7 +109,7 @@ def parse_args(argv=None):
 
 def method_args(args, method):
     if args.feature_basis == "pca" and method == "plot" and args.default_pca_rank:
-        return argparse.Namespace(**dict(vars(args), pca_rank=512))
+        return argparse.Namespace(**dict(vars(args), pca_rank=None))
     return args
 
 
@@ -170,7 +173,7 @@ def manifest_for(model, tokenizer, args, method, seed, layers, banks, shared):
     pairs = {v: [b["pairs"] for b in banks[v][:2]] for v in VARIABLES}
     pairs["factual"] = [bank["prompts"] for bank in shared]
     digest = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
-    return dict(version=1, method=method, seed=seed, layers=layers, positions=POSITIONS,
+    return dict(version=2 if method == "plot" else 1, method=method, seed=seed, layers=layers, positions=POSITIONS,
                 feature_basis=args.feature_basis, pca_rank=args.pca_rank, model=model.config._name_or_path,
                 tokenizer=getattr(tokenizer, "name_or_path", None), output_space=args.output_space,
                 data=dataset_stamp(args.data_path), sampled_sha256=digest, batch_size=args.batch_size,
@@ -200,6 +203,12 @@ def shortlist_for(root, manifest):
         for v in VARIABLES
     ):
         raise ValueError(f"Invalid UOT shortlist in {root}")
+    if manifest.get("version", 1) >= 2:
+        # The shortlist is for calibration only. One frozen layer enters Stage B.
+        winners = coarse["selected_layers"]
+        if any(winners[v] not in selected[v] for v in VARIABLES):
+            raise ValueError(f"Stage A winner outside shortlist in {root}")
+        return {v: [winners[v]] for v in VARIABLES}
     return selected
 
 
@@ -234,6 +243,9 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
             write_json(coarse_path, coarse)
     shortlist = shortlist_for(root, manifest)
     print(f"[{method} seed {seed}] {shortlist}", flush=True)
+    if search is not None:
+        plan = search.prepare({v: shortlist[v][0] for v in VARIABLES}, root)
+        write_json(root / "stage_b_selection.json", plan)
     summary = []
     for layer in layers:
         for var in VARIABLES:
@@ -247,6 +259,17 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
 
 
 def select_layers(args, method):
+    # Only legacy PLOT runs used intersections and a CAL window across seeds.
+    frozen = False
+    if method == "plot":
+        versions = {read_json(run_dir(args, method, seed) / "run_manifest.json").get("version", 1)
+                    for seed in args.seeds}
+        if len(versions) != 1:
+            raise ValueError("Cannot mix legacy and staged PLOT results")
+        frozen = versions == {2}
+        if frozen and len(args.seeds) > 1:
+            return [select_layers(argparse.Namespace(**dict(vars(args), seeds=[seed])), method)
+                    for seed in args.seeds]
     reference, scores, hashes = None, {}, {}
     for seed in args.seeds:
         root = run_dir(args, method, seed)
@@ -282,14 +305,22 @@ def select_layers(args, method):
         per_layer = {r["layer"]: r["cal_iia"] for r in rows if r["variable"] == v}
         if not per_layer:
             raise ValueError(f"No shared {v} layers across seeds. Inspect UOT shortlists.")
+        if frozen:
+            if len(per_layer) != 1:
+                raise ValueError(f"Expected one frozen layer for {v}")
+            selected[v] = list(per_layer)
+            continue
         cutoff = max(per_layer.values()) - args.threshold_pct / 100
         selected[v] = [l for l, score in per_layer.items() if score >= cutoff - 1e-12]
     triples = [dict(AT_layer=at, AP_layer=ap, C_layer=c) for at, ap, c in
                itertools.product(selected["AT"], selected["AP"], selected["C"]) if c < ap < at]
     if not triples:
+        if frozen:
+            raise ValueError(f"Frozen PLOT layers {selected} do not satisfy C < AP < AT. "
+                             "IF evaluation requires this order. No layers were reselected.")
         raise ValueError(f"No C < AP < AT configurations within {args.threshold_pct} pp: {selected}")
     choice = dict(method=method, feature_basis=args.feature_basis, seeds=args.seeds, layers=selected,
-                  threshold_pct=args.threshold_pct, configs=triples, summary_sha256=hashes)
+                  threshold_pct=None if frozen else args.threshold_pct, configs=triples, summary_sha256=hashes)
     for seed in args.seeds:
         root = run_dir(args, method, seed)
         write_csv(root / "cal_mean.csv", rows)

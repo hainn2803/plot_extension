@@ -190,3 +190,37 @@ class PipelineTest(unittest.TestCase):
                         for v in ("C", "AP", "AT"):
                             self.assertEqual(record["metrics"][v][f"Y_after_{v}"], 1.0)
             self.assertTrue(all(not layer._forward_hooks for layer in self.model.model.layers))
+
+    def test_plot_one_layer_native_then_pca_reuses_coarse_and_resumes(self):
+        import mcqa_mask_pipeline as pipeline
+        from mcqa_mask_training import PlotSearch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            args = ["--methods", "plot", "--seeds", "0", "--device", "cpu",
+                    "--result-root", tmp, "--data-path", str(root / "data"),
+                    "--train-size", "8", "--cal-size", "8", "--readout-train-size", "8",
+                    "--readout-val-size", "8", "--controlled-size", "8", "--extra-size", "8",
+                    "--invariance-size", "8"]
+            pipeline.main(args)
+            pca_args = args + ["--feature-basis", "pca", "--reuse-coarse-root", str(root / "native")]
+            with patch.object(PlotSearch, "coarse", side_effect=AssertionError("recomputed Stage A")):
+                pipeline.main(pca_args)
+                with patch.object(PlotSearch, "inputs", side_effect=AssertionError("recomputed signatures")):
+                    pipeline.main(pca_args)
+            runs = [root / name / "plot_seed_0" for name in ("native", "pca_rfull")]
+            self.assertEqual(*[(r / "coarse_layers.json").read_bytes() for r in runs])
+            for run in runs:
+                a = pipeline.read_json(run / "coarse_layers.json")
+                b = pipeline.read_json(run / "stage_b_selection.json")
+                choice = pipeline.read_json(run / "selected_layers_plot.json")
+                self.assertEqual(len(a["trials"]), 16)
+                self.assertTrue(all(len(ls) == 3 for ls in a["shortlist"].values()))
+                self.assertEqual(b["layers"], {"C": 0, "AP": 1, "AT": 2})
+                self.assertEqual(b["layers"], a["selected_layers"])
+                self.assertEqual(len(b["trials"]), 4)
+                self.assertEqual({m["epsilon"] for m in b["selected"].values()}, {b["epsilon"]})
+                self.assertIsNone(choice["threshold_pct"])
+                self.assertEqual(len(choice["configs"]), 1)
+                self.assertEqual(len(list(run.rglob("metrics.json"))), 3)
+                self.assertEqual(len(list((run / "trained_handles").glob("*"))), 3)

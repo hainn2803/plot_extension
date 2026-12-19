@@ -9,6 +9,31 @@ The constants, datasets and result folders are gitignored.
 
 ### Two seeds on Slurm
 
+For the **controlled two-stage PLOT** runs use the dedicated launcher.
+
+```bash
+bash submit_plot.sh
+# To run only seed 0 instead, use bash submit_plot.sh 0
+```
+
+The two seeds run independently. Each GPU fits native, evaluates it immediately,
+then fits PCA using that seed's frozen Stage A and evaluates PCA. Both use
+batch size 64. Results are under
+`results_mcqa_plot/{native,pca_rfull}/plot_seed_{0,1}/`.
+Rerunning the same command resumes completed work. Avoid submitting an
+already active seed twice. To inspect one completed seed, run
+
+```bash
+python read_mcqa_masks.py --root results_mcqa_plot --method plot --seeds 0 --all-metrics
+```
+
+The algorithm and default grids follow the runnable
+[MCQA unified IIA launcher](https://github.com/jchang153/causal-abstractions-ot/blob/a4d38e47eb1a06a0d8dbdf80d472ef91216c6499/experiments/mcqa/slurm/run_delta_mcqa_one_seed_unified_iia.sh#L102-L137).
+That benchmark uses AP and AT on the last token. Here we keep our three
+controlled families, data sizes, fixed token sites, readouts and three-regime
+IF evaluation. We run the PLOT stages only, without guided DAS. The protocol
+does not attempt to reproduce the historical paper table.
+
 For DBM only, run any or all of the following from the repo root.
 Each launcher submits its own two-seed chain with 10 epochs and a
 5 percentage point CAL window. The three commands can run concurrently.
@@ -25,7 +50,9 @@ final test metrics since both the feature count and selected layers can vary.
 These launchers use the same paths as the generic launcher below.
 Avoid submitting the same run twice.
 
-Start from the repo root. Run only the lines you need. Each line submits jobs.
+The generic launcher writes to `results_mcqa_masks` by default. Its standalone
+PLOT commands run one basis per job and fit Stage A unless given a compatible
+`--reuse-coarse-root`. Run only the lines you need.
 
 ```bash
 # Native PLOT and native DBM, seeds 0 and 1
@@ -37,33 +64,33 @@ bash submit_mcqa_masks.sh native plot
 
 # Optional runs, isolated from native results
 bash submit_mcqa_masks.sh pca dbm --pca-rank full
-bash submit_mcqa_masks.sh pca plot --pca-rank 512
+bash submit_mcqa_masks.sh pca plot
 bash submit_mcqa_masks.sh sae
 ```
 
 DBM uses an aftercorr dependency. Each seed selects layers using its own
 controlled CAL scores and evaluates immediately once its GPU is available.
 Results stay in the standard dbm_seed_0 and dbm_seed_1 folders. The two
-seeds may select different grids. PLOT retains joint selection after both seeds.
+seeds may select different grids. Each PLOT seed fits and evaluates in one Slurm task.
 To switch existing default DBM arrays while the joint jobs are still pending,
 run `bash submit_dbm_seed0.sh TRAIN_ID [TRAIN_ID ...]` once. It checks
 the dependencies and replaces only pending joint selection and evaluation jobs. GPU tasks
 request one H200 or A100 each with a 12-hour limit. This is a scheduler
 limit, not a runtime estimate. The launcher follows the Tufts setup in
 `run_mcqa_dim_tufts.slurm`. Override `MCQA_ENV` for the GPU environment
-and `MCQA_SELECT_PARTITION` if the CPU job needs a specific partition.
+as needed.
 Selection only uses Python 3 and the standard library. Avoid concurrent
 runs writing to the same method, basis, seed and result root.
 
-For joint selection across both seeds, run the following commands in order. Wait for
+For joint DBM selection across both seeds, run the following commands in order. Wait for
 each array to finish before selecting. Indices 0–4 are PLOT seeds 0–4,
 5–9 are DBM seeds 0–4. Specify the same basis, rank and paths at each stage.
 
 ```bash
 opts=(--feature-basis native --result-root results_mcqa_masks)
-sbatch --array=0,1,5,6 run_mcqa_masks.slurm train "${opts[@]}"
-python mcqa_mask_pipeline.py --stage select --seeds 0 1 --threshold-pct 5 "${opts[@]}"
-sbatch --array=0,1,5,6 run_mcqa_masks.slurm eval "${opts[@]}"
+sbatch --array=5,6 run_mcqa_masks.slurm train "${opts[@]}"
+python mcqa_mask_pipeline.py --stage select --methods dbm --seeds 0 1 --threshold-pct 5 "${opts[@]}"
+sbatch --array=5,6 run_mcqa_masks.slurm eval "${opts[@]}"
 ```
 
 On one device, `python mcqa_mask_pipeline.py --methods dbm --stage all`
@@ -87,27 +114,35 @@ All requested depths are eligible by default. The model stays frozen.
   linear temperature annealing from 1 to 0.01, no sparsity penalty.
   Select the epoch with highest controlled hard-mask CAL IIA (logit > 0).
   The number of active features is learned.
-* **PLOT A** uses all coordinates at each prescribed token site. The 3 x L
-  matrix compares the abstract effect of each variable with the full swap
-  at its corresponding MCQA site at each depth across the three TRAIN
-  families. Effects use centered, normalized A–Z logit changes. Solve
-  one-sided UOT (epsilon 0.5, neural betas 0.1/0.3/1/3). Rank layers by
-  mass per row. Select beta by the mean of the three best full-site CAL
-  IIAs within each row's top six. Retain all six per variable for Stage B,
-  or all candidate depths if fewer. Ties preserve input order.
-* **PLOT B** fits only shortlisted variable/layer combinations. For each
-  width, compare block effects at that site across the same three TRAIN
-  families, solve balanced OT (epsilon 1) and use the target row. Normalize
-  the selected masses to sum to one, then multiply by strength. Tune block
-  width (16, 32, 64, 128, 256), top-k (1, 2, 4, 8) and strength (0.5, 1, 2,
-  4, 8, 16) independently by controlled CAL IIA at each site. Top-k clips to
-  available blocks. A final block may be shorter. Save the actual width.
-  Gates remain soft, may exceed one, and are used consistently for all
-  interventions and readouts. The default search has no 64-coordinate cap.
+* **PLOT Stage A** builds a joint three-row matrix over depths separately at
+  each prescribed token site. Each column compares one full-site intervention
+  against C, AP and AT on the same pooled TRAIN pairs. Use the matching row
+  at each site. The `family_label_delta_norm` signature uses the maximum
+  logit over single-token spaced and bare variants for each A–Z symbol,
+  then centers and normalizes the mean logit change within each family.
+  Run one-sided UOT over epsilon 0.5/1/2/4 and neural beta 0.1/0.3/1/3.
+  For each setting, rank by mass and calibrate the top six layers per target
+  with full swaps at strength 1. Pick the best layer per variable by CAL IIA
+  (ties favor higher mass, then earlier rank). Pick the shared epsilon and
+  beta by mean of the three winning scores. Only one layer per variable
+  enters Stage B. Native and PCA use the same three layers.
+* **PLOT Stage B** uses balanced OT across the three abstract rows at each
+  selected site. Reuse the cost matrix for epsilon 0.5/1/2/4. For each target
+  and epsilon, maximize controlled CAL IIA over resolutions, top-k 1/2/4
+  and strengths 0.5/1/2/4. Renormalize the selected masses to sum to one
+  before multiplying by strength. The gates stay soft and can exceed one.
+  Within each basis, select one shared epsilon by averaging the three best
+  CAL scores at each epsilon. Ties keep the first setting. Only the frozen
+  winners are used for readouts and test. Native widths are
+  16/32/48/64/128/144/192/256/288/384/576/768. PCA uses 1/2/4/8/16/32/64
+  equal bands over the retained components. There is no fixed support cap.
+* **PLOT evaluation** uses one frozen triple per seed. The evaluator requires
+  C < AP < AT. If the independently selected layers violate that order the
+  run reports the incompatible triple and does not substitute other layers.
+  PLOT does not use the DBM threshold, a cross-seed intersection or DAS layers.
 * CAL and TEST score the decoded full-vocabulary argmax by default. The
   optional `--output-space az` restricts scoring and DBM training to A–Z.
-* **Selection** takes the per-layer mean CAL IIA on all requested seeds.
-  For PLOT, intersect each variable's shortlists across seeds first.
+* **DBM selection** takes the per-layer mean CAL IIA on the requested seed(s).
   Retain every layer within 5 percentage points of the best mean for
   that variable, then evaluate every triple satisfying C < AP < AT.
   Missing cells within a shortlist, incompatible seeds or an empty grid
@@ -129,8 +164,10 @@ All requested depths are eligible by default. The model stays frozen.
   For older DBM checkpoints pass `--dbm-pca-mode legacy --pca-rank 512`.
   Unversioned select/eval commands recognize an existing legacy folder if
   the corresponding standardized run is absent.
-* PLOT and legacy DBM retain centered PCA over all three TRAIN banks,
-  default cap 512, or numerical rank with `--pca-rank full`.
+* PLOT-PCA uses one observation per unique base or source prompt across
+  all three controlled TRAIN banks. Fit centered float32 SVD at the frozen
+  site, keeping the full numerical rank unless explicitly capped. Legacy
+  DBM retains its pooled centered PCA with the old default cap of 512.
 * `sae` runs DBM only. The frozen [Gemma Scope residual dictionaries](https://huggingface.co/google/gemma-scope-2b-pt-res)
   use the [canonical 16k IDs](https://github.com/decoderesearch/SAELens/blob/main/sae_lens/pretrained_saes.yaml)
   for layers 0–25. Each token has its own gate, so AP has 65,536 candidate
@@ -167,10 +204,12 @@ per variable. Sensitive pools these with 300 changing C_AP_AT examples.
 Invariance uses 300 same-value pairs. SDAS/GDAS keep their original
 same/different recipient protocol.
 
-Under `results_mcqa_masks/{native,pca_std_rfull,pca_std_r512,pca_r512,pca_rfull,sae}/{method}_seed_{seed}/`:
+For the generic launcher, under `results_mcqa_masks/{native,pca_std_rfull,pca_std_r512,pca_r512,pca_rfull,sae}/{method}_seed_{seed}/`:
 
 * `run_manifest.json`, `summary.csv`, `trained_handles/` and for PLOT
-  `coarse_layers.json` plus `stage_b/` record settings, CAL IIA and widths.
+  `coarse_layers.json`, `stage_b/` and `stage_b_selection.json` record settings,
+  all UOT trials, selected layers, resolution caches and the shared Stage B
+  epsilon. PLOT manifest v2 rejects stale training caches from the earlier grid.
 * `cal_mean.csv` and `selected_layers_{method}.{json,csv}` record the
   layer selection for the requested seed(s). Evaluation reads these saved choices.
 * `eval_configs_controlled_different/`, `eval_configs_sensitive_different/`
