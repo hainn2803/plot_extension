@@ -15,4 +15,4 @@ eval "$(conda shell.bash hook)"
 conda activate "${MCQA_ENV:-$HOME/workspace/condaenv/MCQA}"
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
-exec python -u mcqa_gdbm.py --variant "${1:?Specify gdbm_r or gdbm_o}" --seed "${2:-0}" --epochs 20
+exec python -u mcqa_gdbm.py --variant "${1:?Specify gdbm_r or gdbm_o}" --seed "${2:-0}" --epochs 20 --coef "${3:-1}"

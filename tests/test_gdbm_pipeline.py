@@ -22,6 +22,19 @@ class GridTests(unittest.TestCase):
         self.assertEqual(runner.WEIGHTS["gdbm_o"], {"AP":{"AT":(1,1)}, "C":{"AP":(1,1)}})
 
 
+    def test_weight_1_and_2_seed_1(self):
+        for v, expected in [("gdbm_r", ("010101", "020202")),
+                            ("gdbm_o", ("111100", "222200"))]:
+            for w, code in enumerate(expected, 1):
+                a = runner.parse_args(["--seed", "1", "--variant", v, "--coef", str(w)])
+                self.assertEqual(a.dbm_dir, Path("results_mcqa_masks/native/dbm_seed_1"))
+                self.assertEqual(a.result_root, Path("results_mcqa_gdbm_coef1" if w == 1 else "results_mcqa_gdbm"))
+                weights = a.loss_weights
+                edges = (weights["AP"]["AT"], weights["C"]["AP"], weights["C"].get("AT", (0., 0.)))
+                self.assertTrue(all(isinstance(x, float) for edge in edges for x in edge))
+                self.assertEqual("".join(str(int(x)) for edge in edges for x in edge), code)
+
+
 class IntegrationTests(unittest.TestCase):
     setUp = fixture.PipelineTest.setUp
 

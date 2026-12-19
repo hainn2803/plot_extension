@@ -21,8 +21,10 @@ def parse_args(argv=None):
     p.add_argument("--variant", choices=WEIGHTS, default="gdbm_r")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--epochs", type=int, default=20)
+    p.add_argument("--coef", type=int, choices=(1, 2), default=1,
+                   help="Weight of each enabled auxiliary loss. Output CE always has weight 1.")
     p.add_argument("--baseline-root", type=Path, default=Path("results_mcqa_masks"))
-    p.add_argument("--result-root", type=Path, default=Path("results_mcqa_gdbm_coef1"))
+    p.add_argument("--result-root", type=Path, help="Override the coefficient-specific results directory")
     p.add_argument("--data-path", default="randomized_copycolors_include_ap_at_no_distractor")
     p.add_argument("--device", default="cuda")
     p.add_argument("--check", action="store_true", help="Validate input files without loading Gemma")
@@ -30,6 +32,14 @@ def parse_args(argv=None):
     args = p.parse_args(argv)
     if args.seed < 0 or args.epochs < 1:
         p.error("Expected a nonnegative seed and positive epochs")
+    # Use the original folders and floating-point loss tuples so matching
+    # runs from the earlier single-coefficient scripts can resume.
+    if args.result_root is None:
+        args.result_root = Path("results_mcqa_gdbm_coef1" if args.coef == 1 else "results_mcqa_gdbm")
+    args.loss_weights = {
+        var: {dst: tuple(args.coef * w for w in edge) for dst, edge in targets.items()}
+        for var, targets in WEIGHTS[args.variant].items()
+    }
     args.dbm_dir = args.baseline_root / "native" / f"dbm_seed_{args.seed}"
     if args.result_root.resolve() == args.baseline_root.resolve():
         p.error("GDBM outputs need a separate root")
@@ -79,7 +89,7 @@ def fit_cell(model, tokenizer, args, root, banks, shared, variable, layers,
     key = (layers["AT"], layers["AP"], layers.get("C"))
     cp = handle_path(root, variable, *key)
     ro = readout_file(root, variable, *key)
-    weights = WEIGHTS[args.variant][variable]
+    weights = args.loss_weights[variable]
     signature = stable_digest([run_id, variable, layers, dep_ids])
     if cp.is_file():
         info = torch.load(cp, map_location="cpu", weights_only=False)
@@ -159,6 +169,8 @@ def run(args, grid=GRID):
     from mcqa_train_gradual_efficient_v2 import stable_digest
 
     root = args.result_root / "native" / f"{args.variant}_seed_{args.seed}"
+    print(f"[{args.variant} seed {args.seed}] coef={args.coef} weights={args.loss_weights} "
+          f"epochs={args.epochs} root={root}", flush=True)
     model, tokenizer = pipe.load_model(args)
     model.eval().requires_grad_(False)
     set_seed(args.seed)
@@ -167,7 +179,7 @@ def run(args, grid=GRID):
     for key in ("model", "tokenizer", "positions", "sampled_sha256", "data"):
         if ref[key] != manifest[key]:
             raise ValueError(f"{key} differs from original DBM: {args.dbm_dir}")
-    manifest.update(method=args.variant, grid=grid, loss_weights=WEIGHTS[args.variant],
+    manifest.update(method=args.variant, grid=grid, loss_weights=args.loss_weights,
                     baseline_epochs=ref["params"].get("epochs"), gdbm_version=1)
     run_id = stable_digest(manifest)
     root.mkdir(parents=True, exist_ok=True)

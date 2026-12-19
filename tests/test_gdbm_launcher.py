@@ -43,17 +43,22 @@ class Launcher(unittest.TestCase):
             self.assertNotEqual(submit().returncode, 0)
             self.assertFalse((root/"jobs").exists())
             native_inputs(1)
-            for args, seeds in [((), (0, 1)), (("0",), (0,)), (("1",), (1,))]:
+            for bad in [("1", "3"), ("", "both"), ("1", "1", "2")]:
+                self.assertNotEqual(submit(*bad).returncode, 0)
+                self.assertFalse((root/"jobs").exists())
+            cases = [((), (0, 1), (1,)), (("0",), (0,), (1,)), (("1",), (1,), (1,)),
+                     (("1", "2"), (1,), (2,)), (("1", "both"), (1,), (1, 2))]
+            for args, seeds, coefs in cases:
                 proc = submit(*args)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 jobs = (root/"jobs").read_text().splitlines()
-                pairs = [(v, seed) for seed in seeds for v in ("gdbm_r", "gdbm_o")]
-                self.assertEqual(jobs, [f"--job-name={v}_w1_s{seed} run_gdbm.slurm {v} {seed}"
-                                        for v, seed in pairs])
+                tasks = [(v, seed, w) for seed in seeds for w in coefs for v in ("gdbm_r", "gdbm_o")]
+                self.assertEqual(jobs, [f"--job-name={v}_w{w}_s{seed} run_gdbm.slurm {v} {seed} {w}"
+                                        for v, seed, w in tasks])
                 for job in jobs:
                     subprocess.run(["bash", *job.split()[1:]], env=env, cwd=root, check=True)
                 self.assertEqual((root/"runs").read_text().splitlines(),
-                                 [f"-u mcqa_gdbm.py --variant {v} --seed {seed} --epochs 20"
-                                  for v, seed in pairs])
+                                 [f"-u mcqa_gdbm.py --variant {v} --seed {seed} --epochs 20 --coef {w}"
+                                  for v, seed, w in tasks])
                 (root/"jobs").unlink()
                 (root/"runs").unlink()

@@ -9,7 +9,25 @@ The constants, datasets and result folders are gitignored.
 
 ### Gradual DBM on the 63 native DBM configurations
 
-Run the coefficient-1 sweep from the repo root. It uses native DBM
+To run **seed 1 alone at both loss weights**, submit once from the repo root.
+
+```bash
+bash submit_gdbm.sh 1 both
+```
+
+This starts four independent jobs, GDBM-R and GDBM-O at weights 1 and 2.
+Only the native DBM seed 1 baseline is required. Each run uses 20 epochs
+and evaluates all 63 triples. The direct output CE keeps weight 1.
+A compatible checkpoint in the corresponding results directory resumes.
+For a single weight, use `bash submit_gdbm.sh 1 1` or `bash submit_gdbm.sh 1 2`.
+To report seed 1 separately for the two weights, run
+
+```bash
+python read_gdbm.py --seeds 1 --root results_mcqa_gdbm_coef1 --csv results_mcqa_gdbm_coef1/report_seed1
+python read_gdbm.py --seeds 1 --root results_mcqa_gdbm --csv results_mcqa_gdbm/report_seed1
+```
+
+The no-argument command runs the coefficient-1 sweep for **both seeds**. It uses native DBM
 checkpoints and probes from `results_mcqa_masks/native/dbm_seed_{0,1}/`.
 
 ```bash
@@ -22,8 +40,8 @@ single-GPU jobs. The job names are `gdbm_r_w1_s0`, `gdbm_o_w1_s0`,
 evaluates its variant. Each seed's R job also evaluates the frozen native
 DBM baseline on the same grid, reusing metrics when their signatures match.
 This requires no additional jobs. The coefficient-1 runs write under
-`results_mcqa_gdbm_coef1/`. Earlier coefficient-2 runs in
-`results_mcqa_gdbm/` are separate.
+`results_mcqa_gdbm_coef1/`. Coefficient-2 runs use
+`results_mcqa_gdbm/`, matching the original coefficient-2 directory.
 
 Each job requests one A100 or H200 for up to 12 hours. To run only one
 seed, use `bash submit_gdbm.sh 0` or `bash submit_gdbm.sh 1`. To resume
@@ -42,10 +60,10 @@ The objective includes direct output CE with weight 1 at both stages.
 
 | Variant | AP training | C training |
 | --- | --- | --- |
-| GDBM-R (010101) | AT readout | AP and AT readouts |
-| GDBM-O (111100) | AT replay and readout | AP replay and readout |
+| GDBM-R (010101 or 020202) | AT readout | AP and AT readouts |
+| GDBM-O (111100 or 222200) | AT replay and readout | AP replay and readout |
 
-Each listed auxiliary CE has weight 1. Both variants use 20 epochs,
+Each listed auxiliary CE has the requested weight (default 1). Both variants use 20 epochs,
 AdamW with lr 0.01, batch size 32, zero weight decay, no sparsity penalty
 and a sigmoid temperature annealed from 1 to 0.01. At each epoch use
 the hard mask (positive logits) and score the minimum of controlled CAL
