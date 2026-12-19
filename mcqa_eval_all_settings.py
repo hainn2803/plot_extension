@@ -6,8 +6,8 @@ No controlled IF metric is recomputed for the sensitive result.
 Recipient transfer is evaluated on each donor bank, including invariance,
 with same and different recipient mediator values. Sensitive pools controlled
 and extra results. All banks are independent of method and dimension.
-evaluate_masks() reuses the same evaluation functions for PLOT/DBM with
-different-value recipients only and handle-specific dimensions.
+evaluate_masks() and evaluate_gdbm() reuse the same evaluation functions for
+PLOT/DBM and gradual DBM with different-value recipients and variable widths.
 """
 import argparse
 import csv
@@ -33,6 +33,7 @@ from mcqa_train_grid_gradual_das import (
 )
 
 VARS = ("AT", "AP", "C")
+GDBM_VARIANTS = ("gdbm_r", "gdbm_o")
 VERSION = "pooled_eval_v2_full_recipient"
 FOLDERS = {"controlled": "eval_configs_controlled_full_recipient_v2",
            "sensitive": "eval_configs_sensitive_full_recipient_v2",
@@ -256,9 +257,13 @@ def get_handle(paths, layer, var, device, dim, seed, mask_method=None, feature_b
     saved_seed = info.get("seed", info.get("hyperparameters", {}).get("seed"))
     if saved_seed != seed:
         raise ValueError(f"Wrong seed: {cp}")
-    if mask_method and (info["method"] != mask_method or info["feature_basis"] != feature_basis):
-        raise ValueError(f"Wrong mask method or feature basis: {cp}")
-    tensor = info["gate"] if feature_basis == "sae" else info["basis"]
+    if mask_method:
+        # Gradual DBM freezes native DBM AT and learns variant-specific AP and C.
+        expected = "dbm" if mask_method in GDBM_VARIANTS and var == "AT" else mask_method
+        if info["method"] != expected or info["feature_basis"] != feature_basis:
+            raise ValueError(f"Wrong mask method or feature basis: {cp}")
+    use_gate = feature_basis == "sae" or info.get("basis_format") == "native_gate_v1"
+    tensor = info["gate"] if use_gate else info["basis"]
     basis_hash = hashlib.sha256(tensor.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
     if info.get("basis_sha256") and info["basis_sha256"] != basis_hash:
         raise ValueError(f"Wrong basis checksum: {cp}")
@@ -460,7 +465,48 @@ def evaluate_masks(model, tokenizer, root, method, configs, args):
     _evaluate(model, tokenizer, [(method, root)], configs, plans, options, mask_method=method)
 
 
-def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None):
+@torch.no_grad()
+def evaluate_gdbm(model, tokenizer, root, configs, args, paths_by_config, variant):
+    """Evaluate gradual DBM or its matched native baseline using explicit per-triple paths."""
+    if variant not in ("dbm", *GDBM_VARIANTS) or getattr(args, "feature_basis", "native") != "native":
+        raise ValueError("Expected dbm, gdbm_r or gdbm_o with native features")
+    root = Path(root).resolve()
+    configs = [tuple(layers) for layers in configs]
+    if (not configs or len(set(configs)) != len(configs)
+            or any(not 0 <= c < ap < at for at, ap, c in configs)):
+        raise ValueError("Expected unique, nonempty configurations satisfying C < AP < AT")
+    plan = []
+    references = set()
+    assigned = {}
+    for layers in configs:
+        paths = {}
+        for var, layer in zip(VARS, layers):
+            cp, ro = paths_by_config[layers][var]
+            paths[var] = (Path(cp).resolve(strict=True), Path(ro).resolve(strict=True))
+            # A gradual AP handle depends on AT, and C on the entire triple.
+            # The native DBM baseline can share a handle based on its own layer.
+            context = (layer,) if variant == "dbm" else layers[:VARS.index(var) + 1]
+            if assigned.setdefault(paths[var], (var, context)) != (var, context):
+                raise ValueError(f"Checkpoint assigned to incompatible layer configurations: {cp}")
+        plan.append(paths)
+        at_cp = paths["AT"][0]
+        if at_cp.parent.parent.name == "trained_handles":
+            references.add(at_cp.parent.parent.parent)
+    if getattr(args, "dbm_dir", None):
+        references.add(Path(args.dbm_dir).resolve())
+    if root in references:
+        raise ValueError("Gradual DBM results must be separate from the DBM baseline")
+    options = argparse.Namespace(**vars(args))
+    options.feature_basis = "native"
+    options.run_dir = root
+    options.bank_dir = root / "evaluation_banks_different"
+    options.dim = None
+    root.mkdir(parents=True, exist_ok=True)
+    _evaluate(model, tokenizer, [(variant, root)], configs, {root: plan}, options,
+              mask_method=variant, dbm_references=references)
+
+
+def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None, dbm_references=()):
     conditions = ("different",) if mask_method else CONDITIONS
     folders = MASK_FOLDERS if mask_method else FOLDERS
     version = "pooled_eval_masks_different_v1" if mask_method else VERSION
@@ -477,6 +523,13 @@ def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None):
                 "recipient_conditions": list(conditions), "layers": configs}
     if mask_method:
         settings.update(method=mask_method, feature_basis=args.feature_basis)
+    for reference in dbm_references:
+        path = reference / "evaluation_settings_different.json"
+        if path.is_file():
+            baseline = json.loads(path.read_text())
+            keys = ("seed", "model", "output_space", "feature_basis", "pair_sha256", "recipient_sha256")
+            if baseline.get("method") != "dbm" or any(baseline.get(k) != settings[k] for k in keys):
+                raise RuntimeError(f"Model, evaluation pairs or recipients differ from DBM baseline: {path}")
     # Compare actual donor/recipient fingerprints across dimensions for this seed.
     identity = {"seed": args.seed, "pair_sha256": pair_hash, "recipient_sha256": schedule_hash,
                 "sizes": [args.controlled_size, args.extra_size, args.invariance_size]}
@@ -536,11 +589,24 @@ def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None):
             elif method == "GDAS" and sdas_at[at] != at_identity:
                 raise RuntimeError(f"GDAS AT is not identical to SDAS AT: {root}, L{at}")
             cached = {s: read_result(path, signature, args.force) for s, path in outputs.items()}
+            # Reuse the baseline's results only for the exact same grid, banks,
+            # model, seed, checkpoints and probes. Never write in the source run.
+            if (mask_method == "dbm" and len(dbm_references) == 1 and not args.force
+                    and any(value is None for value in cached.values())):
+                src = next(iter(dbm_references))
+                for s, value in cached.items():
+                    original = src / folders[s] / name / "metrics.json"
+                    if value is None and original.is_file():
+                        record = json.loads(original.read_text())
+                        if record.get("signature") == signature:
+                            cached[s] = record
             if all(value is not None for value in cached.values()):
                 for s, value in cached.items():
                     for var in VARS:
                         checked_metrics(value["metrics"][var], var, counts[s])
                     check_recipient_metrics(value["recipient"], counts[s], conditions)
+                    if not outputs[s].exists():
+                        write_json(outputs[s], value)
                     records[s].append(value)
                 print(f"[cached] {root.name} {name}", flush=True)
                 del at_handle

@@ -306,7 +306,7 @@ def fit_readout(model, checkpoint, save_path, bank_pair, target, list_token_posi
                     best.update(extra)
 
     Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-    if checkpoint_data.get("method") in ("plot", "dbm"):
+    if checkpoint_data.get("method") in ("plot", "dbm", "gdbm_r", "gdbm_o"):
         best["readout_cal_acc"] = best_acc
         best["basis_sha256"] = checkpoint_data["basis_sha256"]
     torch.save(best, save_path)

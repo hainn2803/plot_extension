@@ -21,6 +21,14 @@ def swap_delta(base, source, basis):
 
 
 def load_basis(checkpoint, device):
+    if checkpoint.get("basis_format") == "native_gate_v1":
+        # Native GDBM checkpoints store a compact hard gate. Recreate the
+        # coordinate selector in the same order used for the frozen readout.
+        from mcqa_dbm import gate_to_basis
+        gate = checkpoint["gate"]
+        if checkpoint["feature_basis"] != "native" or gate.dtype != torch.bool:
+            raise ValueError("Invalid native GDBM gate")
+        return gate_to_basis(gate.to(device))
     if checkpoint.get("feature_basis") == "sae":
         from mcqa_sae import load_sae_handle
         return load_sae_handle(checkpoint, device)

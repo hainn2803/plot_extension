@@ -148,7 +148,7 @@ def save(path, rows):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", type=Path, default=Path("results_mcqa_masks"))
-    p.add_argument("--method", choices=["dbm","plot"], default="dbm")
+    p.add_argument("--method", choices=["dbm","plot","gdbm_r","gdbm_o"], default="dbm")
     p.add_argument("--basis", nargs="+", help="Basis folder names, e.g. native pca_r512 pca_std_rfull sae")
     p.add_argument("--seeds", nargs="+", type=int, default=[0,1])
     p.add_argument("--all-metrics", action="store_true", help="Add readouts and recipient components")
