@@ -5,6 +5,7 @@ import hashlib
 import itertools
 import json
 import math
+import shutil
 from pathlib import Path
 from statistics import mean
 
@@ -44,9 +45,14 @@ def parse_args(argv=None):
     dbm.add_argument("--dbm-regularization", type=float, default=0.)
     plot = p.add_argument_group("PLOT")
     plot.add_argument("--plot-layer-top-k", type=int, default=6)
+    plot.add_argument("--plot-use-shortlist", action="store_true", default=argparse.SUPPRESS,
+                      help="Fit Stage B on every UOT finalist, then apply --threshold-pct per variable and seed")
     plot.add_argument("--plot-layer-epsilon", type=float, nargs="+", default=[.5, 1., 2., 4.])
     plot.add_argument("--plot-layer-betas", type=float, nargs="+", default=[.1, .3, 1., 3.])
-    plot.add_argument("--reuse-coarse-root", type=Path, help="Reuse compatible saved Stage A from a prior result root")
+    reuse = plot.add_mutually_exclusive_group()
+    reuse.add_argument("--reuse-coarse-root", type=Path, help="Require a compatible saved Stage A")
+    reuse.add_argument("--reuse-plot-root", type=Path,
+                       help="Reuse existing Stage A and matching Stage B resolution caches when available")
     plot.add_argument("--plot-block-sizes", "--plot-block-size", type=int, nargs="+", default=[16, 32, 48, 64, 128, 144, 192, 256, 288, 384, 576, 768])
     plot.add_argument("--plot-pca-bands", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     plot.add_argument("--plot-top-k", type=int, nargs="+", default=[1, 2, 4])
@@ -189,6 +195,11 @@ def stage_a_signature(manifest):
     return shared
 
 
+def frozen_plot(manifest):
+    # The original v2 protocol forwards just the best full-swap layer.
+    return manifest.get("version", 1) >= 2 and not manifest["params"].get("plot_use_shortlist", False)
+
+
 def shortlist_for(root, manifest):
     layers = manifest["layers"]
     if manifest["method"] == "dbm":
@@ -204,12 +215,36 @@ def shortlist_for(root, manifest):
     ):
         raise ValueError(f"Invalid UOT shortlist in {root}")
     if manifest.get("version", 1) >= 2:
-        # The shortlist is for calibration only. One frozen layer enters Stage B.
         winners = coarse["selected_layers"]
         if any(winners[v] not in selected[v] for v in VARIABLES):
             raise ValueError(f"Stage A winner outside shortlist in {root}")
-        return {v: [winners[v]] for v in VARIABLES}
+        if frozen_plot(manifest):
+            return {v: [winners[v]] for v in VARIABLES}
     return selected
+
+
+def reuse_plot_cache(previous, root, manifest):
+    """Copy completed per-resolution fits only. The new grid can change the shared epsilon."""
+    source = previous / "run_manifest.json"
+    if not source.is_file():
+        return
+    old = read_json(source)
+    old["params"].pop("plot_use_shortlist", None)
+    params = dict(manifest["params"])
+    params.pop("plot_use_shortlist", None)
+    if old != dict(manifest, params=params):
+        return
+    copied = 0
+    for path in (previous / "stage_b").glob("*.pt"):
+        dest = root / "stage_b" / path.name
+        if dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".pt.tmp")
+        shutil.copyfile(path, tmp)
+        tmp.replace(dest)
+        copied += 1
+    print(f"[PLOT Stage B] reused {copied} cache files from {previous}", flush=True)
 
 
 def train_run(model, tokenizer, args, method, seed, banks, shared):
@@ -231,12 +266,17 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
         search = PlotSearch(model, tokenizer, banks, args, seed)
         coarse_path = root / "coarse_layers.json"
         if not coarse_path.exists():
-            if args.reuse_coarse_root:
-                previous = args.reuse_coarse_root / root.name
+            reuse = args.reuse_coarse_root or args.reuse_plot_root
+            if reuse:
+                previous = reuse / root.name
                 if not (previous / "coarse_layers.json").is_file():
-                    previous = args.reuse_coarse_root / root.parent.name / root.name
+                    previous = reuse / root.parent.name / root.name
+            if args.reuse_coarse_root or (reuse and (previous / "coarse_layers.json").is_file()):
                 shortlist_for(previous, manifest)
                 coarse = read_json(previous / "coarse_layers.json")
+                print(f"[PLOT Stage A] reused {previous}", flush=True)
+                if args.reuse_plot_root:
+                    reuse_plot_cache(previous, root, manifest)
             else:
                 coarse = search.coarse(layers)
                 coarse["signature"] = stage_a_signature(manifest)
@@ -244,7 +284,7 @@ def train_run(model, tokenizer, args, method, seed, banks, shared):
     shortlist = shortlist_for(root, manifest)
     print(f"[{method} seed {seed}] {shortlist}", flush=True)
     if search is not None:
-        plan = search.prepare({v: shortlist[v][0] for v in VARIABLES}, root)
+        plan = search.prepare(shortlist, root)
         write_json(root / "stage_b_selection.json", plan)
     summary = []
     for layer in layers:
@@ -262,12 +302,12 @@ def select_layers(args, method):
     # Only legacy PLOT runs used intersections and a CAL window across seeds.
     frozen = False
     if method == "plot":
-        versions = {read_json(run_dir(args, method, seed) / "run_manifest.json").get("version", 1)
-                    for seed in args.seeds}
-        if len(versions) != 1:
-            raise ValueError("Cannot mix legacy and staged PLOT results")
-        frozen = versions == {2}
-        if frozen and len(args.seeds) > 1:
+        manifests = [read_json(run_dir(args, method, seed) / "run_manifest.json") for seed in args.seeds]
+        modes = {(m.get("version", 1), frozen_plot(m)) for m in manifests}
+        if len(modes) != 1:
+            raise ValueError("Cannot mix different PLOT selection protocols")
+        version, frozen = modes.pop()
+        if version >= 2 and len(args.seeds) > 1:
             return [select_layers(argparse.Namespace(**dict(vars(args), seeds=[seed])), method)
                     for seed in args.seeds]
     reference, scores, hashes = None, {}, {}

@@ -57,6 +57,25 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(choice["layers"]["C"], [0])
         self.assertEqual(len(choice["configs"]), 2)
 
+    def test_staged_shortlists_use_per_seed_feature_scores(self):
+        self.make("plot")
+        for seed in self.args.seeds:
+            root = pipeline.run_dir(self.args, "plot", seed)
+            manifest = pipeline.read_json(root / "run_manifest.json")
+            manifest["version"] = 2
+            manifest["params"]["plot_use_shortlist"] = True
+            coarse = pipeline.read_json(root / "coarse_layers.json")
+            coarse.update(signature=pipeline.stage_a_signature(manifest),
+                          selected_layers={"C": 0, "AP": 2, "AT": 3})
+            pipeline.write_json(root / "run_manifest.json", manifest)
+            pipeline.write_json(root / "coarse_layers.json", coarse)
+        first, second = pipeline.select_layers(self.args, "plot")
+        # AP3 lies exactly 5 pp below AP2. AT4 beats the Stage A winner AT3.
+        self.assertEqual(first["layers"], dict(C=[0, 1], AP=[2, 3], AT=[4]))
+        self.assertEqual(second["layers"], dict(C=[0], AP=[2, 3], AT=[4]))
+        self.assertEqual([len(s["configs"]) for s in (first, second)], [4, 2])
+        self.assertEqual([s["seeds"] for s in (first, second)], [[0], [1]])
+
     def test_no_valid_chain(self):
         self.scores["AT"] = [1., 0., 0., 0., 0.]
         self.make("dbm")

@@ -30,6 +30,24 @@ class StageBTests(unittest.TestCase):
         self.assertEqual(winner, 1.)
         self.assertEqual(trials[1]["scores"]["C"], .6)
 
+    def test_shared_epsilon_uses_best_layer_per_target_and_preserves_every_gate(self):
+        from mcqa_mask_training import PlotSearch
+        search = object.__new__(PlotSearch)
+        search.args = parse_args(["--methods", "plot", "--plot-use-shortlist", "--plot-epsilon", ".5", "1"])
+        layers = {"C": [0, 1], "AP": [1, 2], "AT": [2, 3]}
+        # Epsilon .5 wins if one averages all sites or keeps only the first layer.
+        # Epsilon 1 wins by the mean of each variable's best site.
+        def fine(layer, var, root):
+            return {eps: dict(cal_iia=score, selected=dict(site=[var, layer], epsilon=eps))
+                    for eps, score in [(.5, .8), (1., .9 if layer == layers[var][-1] else .2)]}
+        search.fine = fine
+        plan = search.prepare(layers, None)
+        self.assertEqual(plan["epsilon"], 1.)
+        self.assertEqual(len(search.winners), 6)
+        for v in VARIABLES:
+            for layer in layers[v]:
+                self.assertEqual(search.winners[v, layer], fine(layer, v, None)[1.])
+
     def test_nonuniform_band_coverage_and_strength(self):
         fit = dict(transport=torch.tensor([[.1, .2, .7]] * 3), epsilon=1., beta=None,
                    block_size=1, block_ids=torch.tensor([0, 1, 1, 2, 2]), num_bands=3,

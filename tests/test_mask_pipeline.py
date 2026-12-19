@@ -73,33 +73,40 @@ class Tokenizer:
 
 
 class Backbone(torch.nn.Module):
-    def __init__(self):
+    def __init__(self, layers_per_stage):
         super().__init__()
-        self.layers = torch.nn.ModuleList(torch.nn.Identity() for _ in range(3))
+        self.layers = torch.nn.ModuleList(torch.nn.Identity() for _ in range(3 * layers_per_stage))
+        self.layers_per_stage = layers_per_stage
+
+    def stage(self, index, hidden):
+        for offset in range(self.layers_per_stage):
+            hidden = self.layers[index * self.layers_per_stage + offset](hidden)
+        return hidden
 
     def forward(self, input_ids, **kwargs):
-        # Layer 0 stores C. Layer 1 writes the match flag to each option
-        # color. Layer 2 uses those flags to copy the matching answer label.
+        # Stage 0 stores C. Stage 1 writes the match flag to each option
+        # color. Stage 2 uses those flags to copy the matching answer label.
         labels, slots = [6, 9, 12, 15], [8, 11, 14, 17]
         ids = torch.where(input_ids >= 26, input_ids - 26, input_ids)
         x = torch.nn.functional.one_hot(ids % 4, 4).float()
         x[:, -1] = x[:, 2]
-        x = self.layers[0](x)
+        x = self.stage(0, x)
         y = x.clone()
         y[:, slots] = (x[:, 2:3] * x[:, slots]).sum(-1, keepdim=True)
-        y = self.layers[1](y)
+        y = self.stage(1, y)
         out = y.clone()
         out[:, -1] = (y[:, slots] * x[:, labels]).sum(1)
-        return SimpleNamespace(last_hidden_state=self.layers[2](out))
+        return SimpleNamespace(last_hidden_state=self.stage(2, out))
 
 
 class TinyModel(torch.nn.Module):
-    config = SimpleNamespace(_name_or_path="tiny-mcqa", hidden_size=4, num_hidden_layers=3)
     device = torch.device("cpu")
 
-    def __init__(self):
+    def __init__(self, layers_per_stage=1):
         super().__init__()
-        self.model = Backbone()
+        self.model = Backbone(layers_per_stage)
+        self.config = SimpleNamespace(_name_or_path="tiny-mcqa", hidden_size=4,
+                                      num_hidden_layers=len(self.model.layers))
         self.lm_head = torch.nn.Linear(4, 32, bias=False)
         with torch.no_grad():
             self.lm_head.weight.zero_()
@@ -191,17 +198,19 @@ class PipelineTest(unittest.TestCase):
                             self.assertEqual(record["metrics"][v][f"Y_after_{v}"], 1.0)
             self.assertTrue(all(not layer._forward_hooks for layer in self.model.model.layers))
 
+    def plot_args(self, root):
+        (root / "data").mkdir()
+        return ["--methods", "plot", "--seeds", "0", "--device", "cpu",
+                "--data-path", str(root / "data"), "--train-size", "8", "--cal-size", "8",
+                "--readout-train-size", "8", "--readout-val-size", "8",
+                "--controlled-size", "8", "--extra-size", "8", "--invariance-size", "8"]
+
     def test_plot_one_layer_native_then_pca_reuses_coarse_and_resumes(self):
         import mcqa_mask_pipeline as pipeline
         from mcqa_mask_training import PlotSearch
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "data").mkdir()
-            args = ["--methods", "plot", "--seeds", "0", "--device", "cpu",
-                    "--result-root", tmp, "--data-path", str(root / "data"),
-                    "--train-size", "8", "--cal-size", "8", "--readout-train-size", "8",
-                    "--readout-val-size", "8", "--controlled-size", "8", "--extra-size", "8",
-                    "--invariance-size", "8"]
+            args = self.plot_args(root) + ["--result-root", tmp]
             pipeline.main(args)
             pca_args = args + ["--feature-basis", "pca", "--reuse-coarse-root", str(root / "native")]
             with patch.object(PlotSearch, "coarse", side_effect=AssertionError("recomputed Stage A")):
@@ -224,3 +233,50 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(len(choice["configs"]), 1)
                 self.assertEqual(len(list(run.rglob("metrics.json"))), 3)
                 self.assertEqual(len(list((run / "trained_handles").glob("*"))), 3)
+
+    def test_plot_full_shortlist_selects_after_stage_b(self):
+        import mcqa_mask_pipeline as pipeline
+        from mcqa_mask_training import PlotSearch
+        from mcqa_eval_all_settings import MASK_FOLDERS
+
+        # Repeated depths ensure multiple equally good layers per variable.
+        self.model = TinyModel(layers_per_stage=2).eval().requires_grad_(False)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = self.plot_args(root) + [
+                "--plot-layer-top-k", "6", "--threshold-pct", "5", "--plot-layer-epsilon", "1",
+                "--plot-layer-betas", "1", "--plot-block-sizes", "16", "--plot-pca-bands", "1",
+                "--plot-epsilon", "1", "2", "--plot-top-k", "1", "--plot-strengths", "1"]
+            pipeline.main(args + ["--result-root", str(root / "baseline")])
+            baseline = root / "baseline/native/plot_seed_0"
+            original = (baseline / "summary.csv").read_bytes()
+            for basis, folder in (("native", "native"), ("pca", "pca_rfull")):
+                run = root / folder / "plot_seed_0"
+                argv = args + ["--result-root", tmp, "--plot-use-shortlist", "--feature-basis", basis,
+                               "--reuse-plot-root", str(baseline.parent)]
+                with patch.object(PlotSearch, "coarse", side_effect=AssertionError("recomputed Stage A")):
+                    with patch.object(PlotSearch, "inputs", autospec=True, side_effect=PlotSearch.inputs) as inputs:
+                        pipeline.main(argv)
+                        # Only native can reuse the three baseline Stage B caches.
+                        self.assertEqual(inputs.call_count, 15 if basis == "native" else 18)
+                    with patch.object(PlotSearch, "inputs", side_effect=AssertionError("recomputed signatures")):
+                        pipeline.main(argv)
+                plan = pipeline.read_json(run / "stage_b_selection.json")
+                self.assertEqual(plan["layers"], pipeline.read_json(baseline / "coarse_layers.json")["shortlist"])
+                with (run / "summary.csv").open() as f:
+                    rows = list(csv.DictReader(f))
+                self.assertEqual(len(rows), 18)
+                for row in rows:
+                    var, layer = row["variable"], int(row["layer"])
+                    handle, _ = pipeline.handle_paths(run, var, layer)
+                    saved = torch.load(handle, map_location="cpu", weights_only=False)
+                    self.assertEqual(saved["selected"], plan["selected"][var][str(layer)])
+                    self.assertEqual(saved["selected"]["epsilon"], plan["epsilon"])
+                    self.assertEqual(saved["cal_iia"], float(row["cal_iia"]))
+                choice = pipeline.read_json(run / "selected_layers_plot.json")
+                self.assertEqual(choice["threshold_pct"], 5)
+                self.assertEqual(choice["layers"], {"C": [0, 1], "AP": [0, 1, 2, 3], "AT": [4, 5]})
+                self.assertEqual(len(choice["configs"]), 10)
+                for folder_name in MASK_FOLDERS.values():
+                    self.assertEqual(len(list((run / folder_name).glob("*/metrics.json"))), 10)
+            self.assertEqual((baseline / "summary.csv").read_bytes(), original)

@@ -227,13 +227,27 @@ class PlotSearch:
             record.update(history=history, train_indices=self.indices)
         return best
 
-    def prepare(self, layers, root):
-        candidates = {v: self.fine(layers[v], v, root) for v in VARIABLES}
-        epsilon, trials = shared_epsilon(candidates, self.args.plot_epsilon)
-        self.winners = {v: candidates[v][epsilon] for v in VARIABLES}
-        print(f"[PLOT Stage B] shared epsilon={epsilon} layers={layers}", flush=True)
+    def prepare(self, shortlist, root):
+        # Keep all cell winners until the shared epsilon has been calibrated.
+        candidates = {(v, layer): self.fine(layer, v, root)
+                      for v in VARIABLES for layer in shortlist[v]}
+        best = {
+            v: {eps: max((candidates[v, layer][eps] for layer in shortlist[v]),
+                         key=lambda fit: fit["cal_iia"])
+                for eps in self.args.plot_epsilon}
+            for v in VARIABLES
+        }
+        epsilon, trials = shared_epsilon(best, self.args.plot_epsilon)
+        self.winners = {key: fits[epsilon] for key, fits in candidates.items()}
+        print(f"[PLOT Stage B] shared epsilon={epsilon} layers={shortlist}", flush=True)
+        if getattr(self.args, "plot_use_shortlist", False):
+            selected = {v: {str(l): self.winners[v, l]["selected"] for l in shortlist[v]}
+                        for v in VARIABLES}
+            return dict(epsilon=epsilon, trials=trials, layers=shortlist, selected=selected)
+        # Preserve the single-site plan format used by existing runs.
+        layers = {v: shortlist[v][0] for v in VARIABLES}
         return dict(epsilon=epsilon, trials=trials, layers=layers,
-                    selected={v: x["selected"] for v, x in self.winners.items()})
+                    selected={v: self.winners[v, l]["selected"] for v, l in layers.items()})
 
 
 def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
@@ -259,7 +273,7 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
         components = SaeSite(sae, len(pos) if isinstance(pos, list) else 1)
 
     if search is not None:
-        info = dict(search.winners[var])
+        info = dict(search.winners[var, layer])
         info["basis"] = gate_to_basis(info["gate"], components)
     else:
         info = train_dbm(model, tokenizer, banks[var][0], banks[var][1], layer, var,
@@ -293,7 +307,7 @@ def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, sear
         "plot" if search is not None else "dbm", readout["basis_sha256"]):
         raise ValueError(f"Checkpoint/readout mismatch at {handle}")
     selected = info.get("selected", {})
-    if search is not None and selected != search.winners[var]["selected"]:
+    if search is not None and selected != search.winners[var, layer]["selected"]:
         raise ValueError(f"Stale Stage B handle at {handle}")
     return dict(variable=var, layer=layer, seed=seed, cal_iia=info["cal_iia"],
                 readout_cal_acc=readout["readout_cal_acc"], best_epoch=info.get("best_epoch", ""),
