@@ -27,6 +27,10 @@ for method in "${methods[@]}"; do
   indices=0,1
   if [[ $method == dbm ]]; then indices=5,6; fi
   name="mcqa_${method}_${basis}"
+  if [[ $method == dbm && $basis == pca ]]; then
+    opts=(--feature-basis pca --dbm-pca-mode standardized "$@")
+    name="mcqa_dbm_pca_std"
+  fi
   train=$(sbatch --parsable --array="$indices" --job-name="$name" run_mcqa_masks.slurm train "${opts[@]}")
   echo "$name train $train"
   if [[ $method == dbm ]]; then

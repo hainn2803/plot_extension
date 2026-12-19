@@ -6,7 +6,7 @@ import random
 import torch
 
 from mcqa_dbm import (
-    collect_source_states, fit_site_pca, gate_to_basis, mask_accuracy,
+    collect_source_states, fit_dbm_pca, fit_site_pca, gate_to_basis, mask_accuracy,
     run_mask_intervention, slice_mask_bank, train_dbm,
 )
 from mcqa_gradual_das import answer_label_ids
@@ -193,8 +193,14 @@ def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
     components = None
     extra = {}
     if args.feature_basis == "pca":
-        components = fit_site_pca(model, {v: banks[v][0] for v in VARIABLES}, layer,
-                                  pos, args.pca_rank, args.batch_size)
+        if search is None and args.dbm_pca_mode == "standardized":
+            components = fit_dbm_pca(model, banks[var][0], var, layer, pos,
+                                     args.pca_rank, args.batch_size)
+            # Retain the exact axes, including any degenerate singular vectors.
+            extra.update(pca_components=components, pca_fit="target_standardized_v1")
+        else:
+            components = fit_site_pca(model, {v: banks[v][0] for v in VARIABLES}, layer,
+                                      pos, args.pca_rank, args.batch_size)
         extra["pca_rank"] = components.size(1)
     elif args.feature_basis == "sae":
         from mcqa_sae import SaeSite, load_sae

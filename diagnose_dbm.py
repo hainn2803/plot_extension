@@ -24,10 +24,13 @@ def compare(model, tokenizer, banks, args, ckpt):
         raise ValueError("Invalid checkpoint gate or temperature")
     components = None
     if args.feature_basis == "pca":
-        # Old checkpoints store selected PCs only. Recover the full TRAIN basis
-        # for the soft gate and verify the selected axes up to sign.
-        components = fit_site_pca(model, {v: banks[v][0] for v in POSITIONS},
-                                  layer, pos, args.pca_rank, bs)
+        if args.dbm_pca_mode == "standardized":
+            if ckpt.get("pca_fit") != "target_standardized_v1":
+                raise ValueError("Expected saved standardized DBM PCA directions")
+            components = ckpt["pca_components"]
+        else:
+            components = fit_site_pca(model, {v: banks[v][0] for v in POSITIONS},
+                                      layer, pos, args.pca_rank, bs)
         if components.shape[1] != len(hard):
             raise ValueError("PCA rank mismatch")
         if hard.any():
@@ -66,14 +69,19 @@ def main(argv=None):
     p.add_argument("--bases", nargs="+", choices=["native","pca","sae"], default=["native","pca","sae"])
     p.add_argument("--result-root", type=Path, default=Path("results_mcqa_masks"))
     p.add_argument("--data-path", default="randomized_copycolors_include_ap_at_no_distractor")
-    p.add_argument("--pca-rank", default="512")
+    p.add_argument("--pca-rank")
+    p.add_argument("--dbm-pca-mode", choices=["standardized","legacy"])
     p.add_argument("--device", default="cuda")
     o = p.parse_args(argv)
     seed, var, layer = o.seed, o.variable, o.layer
     model = None
     results = []
     for basis in o.bases:
-        flags = ["--pca-rank", o.pca_rank] if basis == "pca" else []
+        flags = ["--stage","eval"]
+        if basis == "pca" and o.pca_rank:
+            flags += ["--pca-rank", o.pca_rank]
+        if basis == "pca" and o.dbm_pca_mode:
+            flags += ["--dbm-pca-mode", o.dbm_pca_mode]
         args = pipeline.parse_args(["--methods","dbm","--feature-basis",basis,"--seeds",str(seed),
                                     "--result-root",str(o.result_root),"--device",o.device,
                                     "--data-path",o.data_path,*flags])

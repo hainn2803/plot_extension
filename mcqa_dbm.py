@@ -83,6 +83,33 @@ def fit_site_pca(model, train_banks, layer, token_position, rank, batch_size):
     return fit_pca(torch.cat(observations), rank)
 
 
+@torch.no_grad()
+def fit_dbm_pca(model, train_bank, variable, layer, token_position, rank, batch_size):
+    """Match upstream DBM PCABasis.fit at the prescribed MCQA token site.
+
+    Only the SVD inputs are standardized. At patch time the directions
+    project raw residual differences, as in the reference implementation.
+    """
+    _check_family(train_bank, variable)
+    base, source = [
+        _states(model, train_bank, side, layer, token_position, batch_size)
+        .flatten(1).detach().cpu().float()
+        for side in ("base", "source")
+    ]
+    if base.shape != source.shape or not len(base) or (rank is not None and rank < 1):
+        raise ValueError("Expected paired TRAIN states and a positive PCA rank")
+    # Preserve upstream ordering, including the last partial batch.
+    x = torch.cat([part for pair in zip(base.split(batch_size), source.split(batch_size))
+                   for part in pair])
+    std = x.std(dim=0, unbiased=True).clamp_min(1e-6)
+    standardized = (x - x.mean(dim=0)) / std
+    limit = min(len(x) - 1, x.size(1))
+    k = limit if rank is None else min(rank, limit)
+    # The reference uses a shape bound even for repeated or low-rank states.
+    vh = torch.linalg.svd(standardized, full_matrices=False).Vh
+    return vh[:k].T.contiguous()
+
+
 def run_mask_intervention(model, bank, source_states, gate, layer, output_ids,
                           token_position, components=None):
     """One differentiable forward with native, PCA or SAE gates, optionally per row."""

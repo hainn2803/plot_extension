@@ -17,7 +17,9 @@ def parse_args(argv=None):
     p.add_argument("--methods", choices=("plot", "dbm"), nargs="+")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
     p.add_argument("--feature-basis", choices=("native", "identity", "pca", "sae"), default="native")
-    p.add_argument("--pca-rank", help="PCA rank cap, or 'full' for empirical rank (default 512)")
+    p.add_argument("--pca-rank", help="Rank cap or full. Defaults to full for DBM and 512 for PLOT")
+    p.add_argument("--dbm-pca-mode", choices=("standardized", "legacy"),
+                   help="Per-target standardized PCA (default) or legacy pooled centered PCA")
     p.add_argument("--sae-release", default="gemma-scope-2b-pt-res-canonical")
     p.add_argument("--sae-id-template", default="layer_{layer}/width_16k/canonical")
     p.add_argument("--layers", default="all", help="all, comma-separated IDs or half-open ranges")
@@ -60,11 +62,25 @@ def parse_args(argv=None):
         args.methods = ["dbm"] if args.feature_basis == "sae" else ["plot", "dbm"]
     if args.feature_basis == "sae" and "plot" in args.methods:
         p.error("Gemma Scope SAE is available for DBM only")
+    args.default_pca_rank = args.pca_rank is None
     if args.feature_basis == "pca":
+        if args.dbm_pca_mode is None:
+            args.dbm_pca_mode = "standardized"
+            # Queued pre-upgrade select/eval scripts use the old unversioned CLI.
+            # Recognize an existing legacy manifest only for those read stages.
+            if args.stage in ("select", "eval") and "dbm" in args.methods:
+                old = args.result_root / f"pca_r{args.pca_rank or '512'}"
+                new = args.result_root / f"pca_std_r{args.pca_rank or 'full'}"
+                def exists(directory):
+                    return any((directory / f"dbm_seed_{s}" / "run_manifest.json").exists()
+                               for s in args.seeds)
+                if exists(old) and not exists(new):
+                    args.dbm_pca_mode = "legacy"
+                    print(f"Using legacy DBM PCA checkpoints from {old}")
         if args.pca_rank == "full":
             args.pca_rank = None
         elif args.pca_rank is None:
-            args.pca_rank = 512
+            args.pca_rank = 512 if args.dbm_pca_mode == "legacy" or args.methods == ["plot"] else None
         elif args.pca_rank.isdecimal() and int(args.pca_rank) > 0:
             args.pca_rank = int(args.pca_rank)
         else:
@@ -88,10 +104,17 @@ def parse_args(argv=None):
     return args
 
 
+def method_args(args, method):
+    if args.feature_basis == "pca" and method == "plot" and args.default_pca_rank:
+        return argparse.Namespace(**dict(vars(args), pca_rank=512))
+    return args
+
+
 def run_dir(args, method, seed):
     name = args.feature_basis
     if name == "pca":
-        name = f"pca_r{args.pca_rank or 'full'}"
+        prefix = "pca_std" if method == "dbm" and args.dbm_pca_mode == "standardized" else "pca"
+        name = f"{prefix}_r{method_args(args, method).pca_rank or 'full'}"
     return args.result_root / name / f"{method}_seed_{seed}"
 
 
@@ -141,6 +164,8 @@ def manifest_for(model, tokenizer, args, method, seed, layers, banks, shared):
             else [k for k in vars(args) if k.startswith("plot_")])
     if args.feature_basis == "sae":
         keys += ["sae_release", "sae_id_template"]
+    if method == "dbm" and args.feature_basis == "pca" and args.dbm_pca_mode == "standardized":
+        keys += ["dbm_pca_mode"]
     # Compare actual selected pairs across reruns. Each seed samples its own banks.
     pairs = {v: [b["pairs"] for b in banks[v][:2]] for v in VARIABLES}
     pairs["factual"] = [bank["prompts"] for bank in shared]
@@ -308,14 +333,14 @@ def main(argv=None):
             set_seed(seed)
             banks, shared = controlled_banks(model, tokenizer, args, seed)
             for method in args.methods:
-                train_run(model, tokenizer, args, method, seed, banks, shared)
+                train_run(model, tokenizer, method_args(args, method), method, seed, banks, shared)
     if args.stage in ("select", "all"):
         for method in args.methods:
-            select_layers(args, method)
+            select_layers(method_args(args, method), method)
     if args.stage in ("eval", "all"):
         for seed in args.seeds:
             for method in args.methods:
-                evaluate(model, tokenizer, args, method, seed)
+                evaluate(model, tokenizer, method_args(args, method), method, seed)
 
 
 if __name__ == "__main__":

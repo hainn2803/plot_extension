@@ -15,7 +15,7 @@ Each launcher submits its own two-seed chain with 10 epochs and a
 
 ```bash
 bash submit_dbm_native.sh  # results_mcqa_masks/native/
-bash submit_dbm_pca.sh     # results_mcqa_masks/pca_r512/
+bash submit_dbm_pca.sh     # results_mcqa_masks/pca_std_rfull/
 bash submit_dbm_sae.sh     # results_mcqa_masks/sae/ (Gemma Scope 16k)
 ```
 
@@ -36,7 +36,8 @@ bash submit_mcqa_masks.sh native dbm
 bash submit_mcqa_masks.sh native plot
 
 # Optional runs, isolated from native results
-bash submit_mcqa_masks.sh pca --pca-rank 512
+bash submit_mcqa_masks.sh pca dbm --pca-rank full
+bash submit_mcqa_masks.sh pca plot --pca-rank 512
 bash submit_mcqa_masks.sh sae
 ```
 
@@ -116,10 +117,20 @@ All requested depths are eligible by default. The model stays frozen.
 
 * `native` (alias `identity`) uses 2,304 coordinates for C/AT and 9,216 for
   the joint AP site on Gemma-2-2B.
-* `pca` fits centered components separately for each site, pooling base and
-  source states from all three controlled TRAIN banks. The default 512
-  is a cap on the empirical rank. `--pca-rank full` retains the numerical
-  rank. Patches preserve the orthogonal complement.
+* DBM PCA follows [upstream PCABasis.fit](https://github.com/jchang153/causal-abstractions-ot/blob/a4d38e47eb1a06a0d8dbdf80d472ef91216c6499/experiments/mcqa/mcqa_experiment/dbm.py).
+  Fit each layer on paired base and source states from the target variable's
+  controlled TRAIN bank only. Standardize each coordinate by its sample
+  standard deviation (floor 1e-6) after centering. Compute the float32 SVD
+  and apply its directions to raw activation differences. Keep the MCQA
+  token positions described above. The default full width is min(2N-1, D),
+  or 1,599 for 800 pairs at all three sites, even if numerical rank is lower.
+  A numeric `--pca-rank` further caps this. The exact components are saved
+  in the handle. New directories use `pca_std_rfull` or `pca_std_rK`.
+  For older DBM checkpoints pass `--dbm-pca-mode legacy --pca-rank 512`.
+  Unversioned select/eval commands recognize an existing legacy folder if
+  the corresponding standardized run is absent.
+* PLOT and legacy DBM retain centered PCA over all three TRAIN banks,
+  default cap 512, or numerical rank with `--pca-rank full`.
 * `sae` runs DBM only. The frozen [Gemma Scope residual dictionaries](https://huggingface.co/google/gemma-scope-2b-pt-res)
   use the [canonical 16k IDs](https://github.com/decoderesearch/SAELens/blob/main/sae_lens/pretrained_saes.yaml)
   for layers 0–25. Each token has its own gate, so AP has 65,536 candidate
@@ -156,7 +167,7 @@ per variable. Sensitive pools these with 300 changing C_AP_AT examples.
 Invariance uses 300 same-value pairs. SDAS/GDAS keep their original
 same/different recipient protocol.
 
-Under `results_mcqa_masks/{native,pca_r512,pca_rfull,sae}/{method}_seed_{seed}/`:
+Under `results_mcqa_masks/{native,pca_std_rfull,pca_std_r512,pca_r512,pca_rfull,sae}/{method}_seed_{seed}/`:
 
 * `run_manifest.json`, `summary.csv`, `trained_handles/` and for PLOT
   `coarse_layers.json` plus `stage_b/` record settings, CAL IIA and widths.

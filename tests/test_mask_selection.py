@@ -66,7 +66,7 @@ class SelectionTests(unittest.TestCase):
     def test_basis_and_default_training_options(self):
         self.assertEqual(self.args.epochs, 10)
         self.assertEqual(self.args.seeds, [0, 1])
-        for basis, folder in [("identity", "native"), ("pca", "pca_r512"), ("sae", "sae")]:
+        for basis, folder in [("identity", "native"), ("pca", "pca_std_rfull"), ("sae", "sae")]:
             args = pipeline.parse_args(["--feature-basis", basis])
             self.assertEqual(pipeline.run_dir(args, "dbm", 0).parent.name, folder)
             if basis == "sae":
