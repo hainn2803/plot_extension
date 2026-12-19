@@ -9,24 +9,28 @@ The constants, datasets and result folders are gitignored.
 
 ### Gradual DBM on the 63 native DBM configurations
 
-From the repo root, with the native DBM seed 0 checkpoints and probes already
-in `results_mcqa_masks/native/dbm_seed_0/`, run
+Run the coefficient-1 sweep from the repo root. It uses native DBM
+checkpoints and probes from `results_mcqa_masks/native/dbm_seed_{0,1}/`.
 
 ```bash
 bash submit_gdbm.sh
 ```
 
-This checks the required files before submitting two independent GPU jobs
-for **seed 0 only**. Each job fits its own AP and C masks and immediately
-evaluates its variant. The R job also evaluates the frozen DBM baseline
-on the same grid, reusing existing metrics when their signatures match.
-It writes into a separate directory and never modifies the DBM source run.
-Each job requests one A100 or H200 for up to 12 hours. To resume one
-interrupted variant after it exits, for example O, use
-`sbatch --job-name=gdbm_o_s0 run_gdbm.slurm gdbm_o 0`.
-Completed handles and their readouts are reused. An interrupted handle
-restarts at epoch 1. Submit a different seed only by explicit request,
-e.g. `bash submit_gdbm.sh 1`.
+The launcher checks both native baselines before submitting four independent
+single-GPU jobs. The job names are `gdbm_r_w1_s0`, `gdbm_o_w1_s0`,
+`gdbm_r_w1_s1` and `gdbm_o_w1_s1`. Each job fits AP and C and then
+evaluates its variant. Each seed's R job also evaluates the frozen native
+DBM baseline on the same grid, reusing metrics when their signatures match.
+This requires no additional jobs. The coefficient-1 runs write under
+`results_mcqa_gdbm_coef1/`. Earlier coefficient-2 runs in
+`results_mcqa_gdbm/` are separate.
+
+Each job requests one A100 or H200 for up to 12 hours. To run only one
+seed, use `bash submit_gdbm.sh 0` or `bash submit_gdbm.sh 1`. To resume
+one interrupted variant after it exits, for example O at seed 0, use
+`sbatch --job-name=gdbm_o_w1_s0 run_gdbm.slurm gdbm_o 0`.
+Completed handles and readouts are reused. An interrupted handle restarts
+at epoch 1.
 
 The grid is fixed in AT, AP, C order with AT 23–25, AP 6–12 and C 0–2.
 Both variants reuse all three native DBM AT handles and probes. Each
@@ -38,10 +42,10 @@ The objective includes direct output CE with weight 1 at both stages.
 
 | Variant | AP training | C training |
 | --- | --- | --- |
-| GDBM-R (020202) | AT readout | AP and AT readouts |
-| GDBM-O (222200) | AT replay and readout | AP replay and readout |
+| GDBM-R (010101) | AT readout | AP and AT readouts |
+| GDBM-O (111100) | AT replay and readout | AP replay and readout |
 
-Each listed auxiliary CE has weight 2. Both variants use 20 epochs,
+Each listed auxiliary CE has weight 1. Both variants use 20 epochs,
 AdamW with lr 0.01, batch size 32, zero weight decay, no sparsity penalty
 and a sigmoid temperature annealed from 1 to 0.01. At each epoch use
 the hard mask (positive logits) and score the minimum of controlled CAL
@@ -54,13 +58,13 @@ Data and site conventions follow the controlled native DBM run. The
 runner checks the original training, CAL and probe bank fingerprints.
 Held-out evaluation includes all three regimes and different-value
 recipients, including C via AT even when that loss is disabled.
-Each run in `results_mcqa_gdbm/native/{dbm,gdbm_r,gdbm_o}_seed_0/`
+Each run in `results_mcqa_gdbm_coef1/native/{dbm,gdbm_r,gdbm_o}_seed_{0,1}/`
 contains per-triple metrics. Gradual runs also store `summary.csv` and
 compact native gate checkpoints with per-epoch history. To compare all
-methods after both jobs finish, run
+methods after all four jobs finish, run
 
 ```bash
-python read_gdbm.py --all-metrics --csv results_mcqa_gdbm/report
+python read_gdbm.py --all-metrics --csv results_mcqa_gdbm_coef1/report
 ```
 
 The report checks the exact grid, test pair and recipient fingerprints,
@@ -69,7 +73,7 @@ and differences from native DBM in percentage points. To inspect one
 finished variant while the other runs, use
 
 ```bash
-python read_mcqa_masks.py --root results_mcqa_gdbm --method gdbm_r --seeds 0 --all-metrics
+python read_mcqa_masks.py --root results_mcqa_gdbm_coef1 --method gdbm_r --seeds 0 --all-metrics
 ```
 
 ### Two seeds on Slurm

@@ -17,8 +17,9 @@ class GridTests(unittest.TestCase):
         self.assertEqual(len({r[:2] for r in runner.GRID}), 21)
         args = runner.parse_args([])
         self.assertEqual((args.seed, args.epochs), (0, 20))
-        self.assertEqual(runner.WEIGHTS["gdbm_r"], {"AP":{"AT":(0,2)}, "C":{"AP":(0,2),"AT":(0,2)}})
-        self.assertEqual(runner.WEIGHTS["gdbm_o"], {"AP":{"AT":(2,2)}, "C":{"AP":(2,2)}})
+        self.assertEqual(args.result_root, Path("results_mcqa_gdbm_coef1"))
+        self.assertEqual(runner.WEIGHTS["gdbm_r"], {"AP":{"AT":(0,1)}, "C":{"AP":(0,1),"AT":(0,1)}})
+        self.assertEqual(runner.WEIGHTS["gdbm_o"], {"AP":{"AT":(1,1)}, "C":{"AP":(1,1)}})
 
 
 class IntegrationTests(unittest.TestCase):

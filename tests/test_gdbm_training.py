@@ -55,7 +55,7 @@ class GDBMTest(unittest.TestCase):
             bank = make_bank(var)
             source = collect_source_states(self.model, bank, layer, pos, 2)
             gate = torch.full((source.flatten(1).size(1),), .5, requires_grad=True)
-            weights = {"AT": (2., 2.)} if var == "AP" else {"AP": (2., 2.), "AT": (0., 2.)}
+            weights = {"AT": (1., 1.)} if var == "AP" else {"AP": (1., 1.), "AT": (0., 1.)}
             preds = _predictions(self.model, bank, source, gate, var, self.layers,
                                  self.deps, weights, None)
             baseline = run_mask_intervention(self.model, bank, source, gate, layer, None, pos)
@@ -67,10 +67,10 @@ class GDBMTest(unittest.TestCase):
 
     def test_train_variants_and_rescore_hard_mask(self):
         cases = [
-            ("AP", "gdbm_r", {"AT": (0., 2.)}, {"iia", "readout_AT"}),
-            ("AP", "gdbm_o", {"AT": (2., 2.)}, {"iia", "replay_AT", "readout_AT"}),
-            ("C", "gdbm_r", {"AP": (0., 2.), "AT": (0., 2.)}, {"iia", "readout_AP", "readout_AT"}),
-            ("C", "gdbm_o", {"AP": (2., 2.)}, {"iia", "replay_AP", "readout_AP"}),
+            ("AP", "gdbm_r", {"AT": (0., 1.)}, {"iia", "readout_AT"}),
+            ("AP", "gdbm_o", {"AT": (1., 1.)}, {"iia", "replay_AT", "readout_AT"}),
+            ("C", "gdbm_r", {"AP": (0., 1.), "AT": (0., 1.)}, {"iia", "readout_AP", "readout_AT"}),
+            ("C", "gdbm_o", {"AP": (1., 1.)}, {"iia", "replay_AP", "readout_AP"}),
         ]
         for var, variant, weights, expected in cases:
             args = SimpleNamespace(variant=variant, epochs=2, seed=0, batch_size=2,

@@ -1,6 +1,6 @@
 """Compare native DBM and Gradual DBM on all 63 configurations.
 
-python read_gdbm.py --seeds 0 --csv results_mcqa_gdbm/report
+python read_gdbm.py --seeds 0 1 --csv results_mcqa_gdbm_coef1/report
 """
 import argparse
 import itertools
@@ -59,8 +59,8 @@ def compare(root, seeds, detailed=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("results_mcqa_gdbm"))
-    parser.add_argument("--seeds", nargs="+", type=int, default=[0])
+    parser.add_argument("--root", type=Path, default=Path("results_mcqa_gdbm_coef1"))
+    parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1])
     parser.add_argument("--all-metrics", action="store_true")
     parser.add_argument("--csv", type=Path, help="Output directory for gdbm_comparison.csv")
     args = parser.parse_args(argv)

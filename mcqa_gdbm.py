@@ -11,8 +11,8 @@ GRID = tuple(itertools.product(range(23, 26), range(6, 13), range(3)))
 ORDER = ("AT", "AP", "C")
 # Each edge has (replay, readout) coefficients. Direct output CE always has weight 1.
 WEIGHTS = {
-    "gdbm_r": {"AP": {"AT": (0., 2.)}, "C": {"AP": (0., 2.), "AT": (0., 2.)}},
-    "gdbm_o": {"AP": {"AT": (2., 2.)}, "C": {"AP": (2., 2.)}},
+    "gdbm_r": {"AP": {"AT": (0., 1.)}, "C": {"AP": (0., 1.), "AT": (0., 1.)}},
+    "gdbm_o": {"AP": {"AT": (1., 1.)}, "C": {"AP": (1., 1.)}},
 }
 
 
@@ -22,7 +22,7 @@ def parse_args(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--epochs", type=int, default=20)
     p.add_argument("--baseline-root", type=Path, default=Path("results_mcqa_masks"))
-    p.add_argument("--result-root", type=Path, default=Path("results_mcqa_gdbm"))
+    p.add_argument("--result-root", type=Path, default=Path("results_mcqa_gdbm_coef1"))
     p.add_argument("--data-path", default="randomized_copycolors_include_ap_at_no_distractor")
     p.add_argument("--device", default="cuda")
     p.add_argument("--check", action="store_true", help="Validate input files without loading Gemma")
