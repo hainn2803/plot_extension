@@ -9,6 +9,22 @@ The constants, datasets and result folders are gitignored.
 
 ### Two seeds on Slurm
 
+For DBM only, run any or all of the following from the repo root.
+Each launcher submits its own two-seed chain with 10 epochs and a
+5 percentage point CAL window. The three commands can run concurrently.
+
+```bash
+bash submit_dbm_native.sh  # results_mcqa_masks/native/
+bash submit_dbm_pca.sh     # results_mcqa_masks/pca_r512/
+bash submit_dbm_sae.sh     # results_mcqa_masks/sae/ (Gemma Scope 16k)
+```
+
+The DBM array indices 5 and 6 map to seeds 0 and 1. Each basis selects
+layers independently. Compare CAL IIA at matched layers as well as the
+final test metrics since both the feature count and selected layers can vary.
+These launchers use the same paths as the generic launcher below.
+Avoid submitting the same run twice.
+
 Start from the repo root. Run only the lines you need. Each line submits jobs.
 
 ```bash
