@@ -16,9 +16,11 @@ bash submit_plot.sh
 # To run only seed 0 instead, use bash submit_plot.sh 0
 ```
 
-The two seeds run independently. Each GPU fits native, evaluates it immediately,
-then fits PCA using that seed's frozen Stage A and evaluates PCA. Both use
-batch size 64. Results are under
+The launcher submits two independent Slurm arrays, `plot_native` and `plot_pca`.
+Each array has tasks 0 and 1 for the corresponding seeds. Each task requests
+one GPU and runs its own Stage A, Stage B and evaluation with batch size 64.
+All four tasks can run concurrently. A single seed requests two GPUs in total.
+Results are under
 `results_mcqa_plot/{native,pca_rfull}/plot_seed_{0,1}/`.
 Rerunning the same command resumes completed work. Avoid submitting an
 already active seed twice. To inspect one completed seed, run
@@ -125,7 +127,7 @@ All requested depths are eligible by default. The model stays frozen.
   with full swaps at strength 1. Pick the best layer per variable by CAL IIA
   (ties favor higher mass, then earlier rank). Pick the shared epsilon and
   beta by mean of the three winning scores. Only one layer per variable
-  enters Stage B. Native and PCA use the same three layers.
+  enters Stage B. Native and PCA run the same Stage A independently.
 * **PLOT Stage B** uses balanced OT across the three abstract rows at each
   selected site. Reuse the cost matrix for epsilon 0.5/1/2/4. For each target
   and epsilon, maximize controlled CAL IIA over resolutions, top-k 1/2/4

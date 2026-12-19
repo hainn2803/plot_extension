@@ -19,17 +19,9 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 stage=${1:?Specify a pipeline stage}
 shift
 case "$stage" in
-  plot_both|all)
+  all)
     seed=${SLURM_ARRAY_TASK_ID:?Use one array task per PLOT seed}
     [[ $seed =~ ^[0-4]$ ]] || { echo "Invalid PLOT seed $seed" >&2; exit 1; }
-    if [[ $stage == plot_both ]]; then
-      (( $# == 0 )) || { echo 'plot_both takes no options' >&2; exit 1; }
-      root=results_mcqa_plot
-      common=(--methods plot --seeds "$seed" --stage all --batch-size 64 --result-root "$root")
-      python -u mcqa_mask_pipeline.py "${common[@]}" --feature-basis native
-      exec python -u mcqa_mask_pipeline.py "${common[@]}" --feature-basis pca \
-        --reuse-coarse-root "$root/native"
-    fi
     set -- "$@" --methods plot --seeds "$seed"
     ;;
   train|eval|select_eval)
