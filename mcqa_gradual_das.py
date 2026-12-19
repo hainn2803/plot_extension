@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import numpy as np
 import torch
+from mcqa_mask_ops import load_basis, project
 import torch.nn as nn
 import torch.nn.functional as F
 import argparse
@@ -259,12 +260,12 @@ def fit_readout(model, checkpoint, save_path, bank_pair, target, list_token_posi
     set_seed(seed)
     device = next(model.parameters()).device
     checkpoint_data = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    Q = checkpoint_data["basis"].float().to(device)
+    Q = load_basis(checkpoint_data, device)
 
     def features(bank):
         states = collect_joint_token_states_in_single_layer(model, bank["input_ids"], bank["attention_mask"], bank["position_by_id"], checkpoint_data["layer"], list_token_positions, batch_size)
         states = states.reshape(states.shape[0], -1)
-        x = (states.to(device) @ Q).detach()
+        x = project(states.to(device), Q).detach()
         y = bank["target_ids"].to(device)
         return x, y
 
@@ -305,6 +306,9 @@ def fit_readout(model, checkpoint, save_path, bank_pair, target, list_token_posi
                     best.update(extra)
 
     Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+    if checkpoint_data.get("method") in ("plot", "dbm"):
+        best["readout_cal_acc"] = best_acc
+        best["basis_sha256"] = checkpoint_data["basis_sha256"]
     torch.save(best, save_path)
     print(f"[{target} readout] val_acc={best_acc:.4f}")
 

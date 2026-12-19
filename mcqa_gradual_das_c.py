@@ -3,6 +3,7 @@
 import os
 
 import torch
+from mcqa_mask_ops import swap_delta
 import torch.nn.functional as F
 
 from mcqa_gradual_das import LearnedSubspace, answer_label_ids, answer_logits, collect_all_layer_states, collect_layer_states, output_iia, output_label_ids, output_targets, run_full_layer_intervention, set_seed
@@ -54,7 +55,7 @@ def run_c_intervention_and_capture(model, bank, source_c, Q_c, c_layer, ap_layer
             new_hidden = hidden.clone()
 
             base_c = hidden[rows, c_position, :].float()
-            delta_c = ((donor_c.float() - base_c) @ Q_c) @ Q_c.T
+            delta_c = swap_delta(base_c, donor_c.float(), Q_c)
             new_hidden[rows, c_position, :] = (base_c + delta_c).to(hidden.dtype)
 
             if isinstance(output, tuple):
@@ -167,7 +168,7 @@ def run_frozen_mediator(model, bank, generated_states, Q, layer, output_ids, lis
             base_flat = base_states.reshape(num_examples, -1)
             donor_flat = donor.reshape(num_examples, -1).float()
 
-            delta_flat = ((donor_flat - base_flat) @ Q) @ Q.T
+            delta_flat = swap_delta(base_flat, donor_flat, Q)
             new_flat = base_flat + delta_flat
 
             new_states = new_flat.reshape(num_examples, num_tokens, -1)

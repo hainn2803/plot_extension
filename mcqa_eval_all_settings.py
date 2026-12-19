@@ -6,6 +6,8 @@ No controlled IF metric is recomputed for the sensitive result.
 Recipient transfer is evaluated on each donor bank, including invariance,
 with same and different recipient mediator values. Sensitive pools controlled
 and extra results. All banks are independent of method and dimension.
+evaluate_masks() reuses the same evaluation functions for PLOT/DBM with
+different-value recipients only and handle-specific dimensions.
 """
 import argparse
 import csv
@@ -22,10 +24,11 @@ import torch
 import mcqa_eval_selected_layers as standard
 import mcqa_eval_gradual_completed_recipient as recipient
 import mcqa_eval_invariance_random as invariance
+from mcqa_mask_ops import load_basis
 from mcqa_neural_net import load_gemma_model
 from mcqa_load_randomized_ap_at_c import load_generated_dataset
 from mcqa_train_grid_gradual_das import (
-    eval_at, eval_ap, eval_c, load_ckpt, load_readout,
+    eval_at, eval_ap, eval_c, load_readout,
     clean_readout_accuracy, color_targets,
 )
 
@@ -44,13 +47,16 @@ REQUIRED = {
 }
 SPECS = (("AP_only", "AP", "AT", 4102), ("C_only", "C", "AP", 4202), ("C_only", "C", "AT", 4302))
 CONDITIONS = ("different", "same")
+MASK_FOLDERS = {"controlled": "eval_configs_controlled_different",
+                "sensitive": "eval_configs_sensitive_different",
+                "invariance": "eval_invariance_different"}
 
 
-def check_recipient_metrics(metrics, n):
+def check_recipient_metrics(metrics, n, conditions=CONDITIONS):
     for family, var, mediator, _ in SPECS:
         components = ["AT", "Y"] if mediator == "AT" else ["AP", "AT", "Y"]
         joint = "Joint_" + "_".join(components)
-        for condition in CONDITIONS:
+        for condition in conditions:
             suffix = f"_after_{mediator}_replay_recipient_{condition}"
             values = metrics[family]
             for component in components + [joint]:
@@ -64,7 +70,7 @@ def check_recipient_metrics(metrics, n):
     return metrics
 
 
-def schedules_for(banks, setting, seed, controlled_pool):
+def schedules_for(banks, setting, seed, controlled_pool, conditions=CONDITIONS):
     # Preserve the legacy controlled-different schedule exactly. For extra donors
     # use the same factual controlled pool; for invariance, reproduce the legacy
     # invariance pool order and source question identity.
@@ -86,7 +92,7 @@ def schedules_for(banks, setting, seed, controlled_pool):
     schedules = {}
     for family, var, mediator, offset in SPECS:
         donors = banks[var]["pairs"]
-        for condition in CONDITIONS:
+        for condition in conditions:
             rng = random.Random(seed + offset + (10000 if condition == "same" else 0))
             schedule = []
             for donor in donors:
@@ -169,7 +175,7 @@ def pool(a, b, na, nb):
     return {key: (a[key] * na + b[key] * nb) / (na + nb) for key in a}
 
 
-def make_banks(model, tokenizer, dataset, args):
+def make_banks(model, tokenizer, dataset, args, conditions=CONDITIONS):
     standard.EVAL_CHANGING_ONLY = True
     controlled = {}
     extra = {}
@@ -198,7 +204,7 @@ def make_banks(model, tokenizer, dataset, args):
                     if pair[standard.TARGET_BY_VARIABLE[var]] == pair["base_Y"]:
                         raise ValueError(f"Nonchanging donor in {setting}/{var}")
     controlled_pool = recipient.build_recipient_pool(controlled)
-    schedules = {setting: schedules_for(bank_set, setting, args.seed, controlled_pool)
+    schedules = {setting: schedules_for(bank_set, setting, args.seed, controlled_pool, conditions)
                  for setting, bank_set in banks.items()}
     recipient_banks = {setting: recipient.prepare_recipient_banks(tokenizer, schedule)
                        for setting, schedule in schedules.items()}
@@ -242,21 +248,31 @@ def file_hash(path, cache):
     return cache[path]
 
 
-def get_handle(paths, layer, var, device, dim, seed):
+def get_handle(paths, layer, var, device, dim, seed, mask_method=None, feature_basis=None):
     cp, ro = paths
     info = torch.load(cp, map_location="cpu", weights_only=False)
     if info.get("variable") != var or int(info["layer"]) != layer:
         raise ValueError(f"Wrong checkpoint variable/layer: {cp}")
     saved_seed = info.get("seed", info.get("hyperparameters", {}).get("seed"))
-    if saved_seed != seed or info["basis"].shape[1] != dim:
-        raise ValueError(f"Wrong seed/dimension: {cp}")
-    basis_hash = hashlib.sha256(info["basis"].detach().cpu().contiguous().numpy().tobytes()).hexdigest()
+    if saved_seed != seed:
+        raise ValueError(f"Wrong seed: {cp}")
+    if mask_method and (info["method"] != mask_method or info["feature_basis"] != feature_basis):
+        raise ValueError(f"Wrong mask method or feature basis: {cp}")
+    tensor = info["gate"] if feature_basis == "sae" else info["basis"]
+    basis_hash = hashlib.sha256(tensor.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
     if info.get("basis_sha256") and info["basis_sha256"] != basis_hash:
         raise ValueError(f"Wrong basis checksum: {cp}")
-    Q, saved_layer, pos = load_ckpt(cp, device)
+    # Keep PLOT's soft weights or the SAE encoder/decoder for every intervention.
+    Q = load_basis(info, device)
+    pos = info["token_position"]
     W, b, ro_info = load_readout(ro, var, device)
-    if saved_layer != layer or W.shape[1] != dim:
-        raise ValueError(f"Wrong readout dimension or layer: {ro}")
+    if mask_method and ro_info.get("basis_sha256", basis_hash) != basis_hash:
+        raise ValueError(f"Readout belongs to a different mask: {ro}")
+    if W.shape[1] != Q.shape[1] or (dim is not None and Q.shape[1] != dim):
+        raise ValueError(f"Wrong checkpoint/readout dimension: {cp}, {ro}")
+    if mask_method:
+        # Empty masks carry a dummy zero column for a bias-only readout.
+        ro_info["active_width"] = int(info.get("subspace_dim", Q.shape[1]))
     if var == "AP" and (not isinstance(pos, list) or len(pos) != 4):
         raise ValueError(f"Expected four-token AP checkpoint: {cp}")
     return (Q, pos, W, b, ro_info), basis_hash
@@ -293,8 +309,8 @@ def evaluate_bank(model, tokenizer, bank, handles, var, layers, args):
 
 @torch.no_grad()
 def eval_induced_recipients_all(model, tokenizer, banks, recipient_banks, handles,
-                            layers, batch_size, output_space, ap_induced_at=None):
-    """Three induced mediator transfers, both recipient conditions."""
+                            layers, batch_size, output_space, ap_induced_at=None, conditions=CONDITIONS):
+    """Three induced mediator transfers for the requested recipient conditions."""
     at_layer, ap_layer, c_layer = layers
     Q_at, at_pos, W_at, b_at, _ = handles["AT"]
     Q_ap, ap_pos, W_ap, b_ap, _ = handles["AP"]
@@ -323,7 +339,7 @@ def eval_induced_recipients_all(model, tokenizer, banks, recipient_banks, handle
     )
 
     metrics = {"AP_only": {}, "C_only": {}}
-    for condition in CONDITIONS:
+    for condition in conditions:
         ap_at = recipient.eval_at_recipient(
             model, tokenizer, recipient_banks[("AP_only", "AT", condition)],
             ap_induced_at, Q_at, at_layer, at_pos, W_at, b_at,
@@ -359,14 +375,17 @@ def read_result(path, signature, force):
     return value
 
 
-def save_summaries(root, records, seed):
-    for setting, folder in FOLDERS.items():
+def save_summaries(root, records, seed, folders=FOLDERS):
+    for setting, folder in folders.items():
         summaries = []
         detailed = []
         for record in records[setting]:
             layers = {k: record[k] for k in ("at_layer", "ap_layer", "c_layer")}
             row = dict(layers)
-            if setting == "invariance":
+            if "widths" in record:
+                row.update(method=record["method"], feature_basis=record["feature_basis"], seed=seed,
+                           **{f"{v}_width": record["widths"][v] for v in VARS})
+            elif setting == "invariance":
                 row.update({"method": "SDAS" if root.name == "SDAS" else "GDAS", "run": str(root), "seed": seed})
             for var in VARS:
                 metrics = record[f"{var}_invariance"] if setting == "invariance" else record["metrics"][var]
@@ -419,28 +438,59 @@ def main():
     # Fail before GPU work if any checkpoint/readout is missing.
     plans = {root: [paths_for(root, method, *layers) for layers in configs] for method, root in roots}
     model, tokenizer = load_gemma_model()
+    _evaluate(model, tokenizer, roots, configs, plans, args)
+
+
+@torch.no_grad()
+def evaluate_masks(model, tokenizer, root, method, configs, args):
+    """Evaluate one seed's selected (AT, AP, C) grid without fitting on TEST."""
+    if method not in {"plot", "dbm"}:
+        raise ValueError(f"Unrecognized mask method: {method}")
+    root = Path(root).resolve()
+    configs = [tuple(layers) for layers in configs]
+    if (not configs or len(set(configs)) != len(configs)
+            or any(not 0 <= c < ap < at for at, ap, c in configs)):
+        raise ValueError("Expected unique, nonempty configurations satisfying C < AP < AT")
+    plans = {root: [paths_for(root, method, *layers) for layers in configs]}
+    # Keep evaluation settings local when an --all run visits multiple methods and seeds.
+    options = argparse.Namespace(**vars(args))
+    options.run_dir = root
+    options.bank_dir = root / "evaluation_banks_different"
+    options.dim = None
+    _evaluate(model, tokenizer, [(method, root)], configs, plans, options, mask_method=method)
+
+
+def _evaluate(model, tokenizer, roots, configs, plans, args, mask_method=None):
+    conditions = ("different",) if mask_method else CONDITIONS
+    folders = MASK_FOLDERS if mask_method else FOLDERS
+    version = "pooled_eval_masks_different_v1" if mask_method else VERSION
     model.eval()
     device = next(model.parameters()).device
     dataset = load_generated_dataset(args.data_path)
-    banks, recipient_banks, pair_hash, schedule_hash = make_banks(model, tokenizer, dataset, args)
-    settings = {"version": VERSION, "seed": args.seed, "dim": args.dim,
+    banks, recipient_banks, pair_hash, schedule_hash = make_banks(model, tokenizer, dataset, args, conditions)
+    settings = {"version": version, "seed": args.seed, "dim": args.dim,
                 "model": str(model.config._name_or_path), "data_path": str(Path(args.data_path).resolve()),
                 "controlled_size": args.controlled_size, "extra_size": args.extra_size,
                 "invariance_size": args.invariance_size, "batch_size": args.batch_size,
                 "output_space": args.output_space, "pair_sha256": pair_hash,
                 "recipient_sha256": schedule_hash, "recipient_sizes": {"controlled": args.controlled_size, "sensitive": args.controlled_size+args.extra_size, "invariance": args.invariance_size},
-                "recipient_conditions": list(CONDITIONS), "layers": configs}
+                "recipient_conditions": list(conditions), "layers": configs}
+    if mask_method:
+        settings.update(method=mask_method, feature_basis=args.feature_basis)
     # Compare actual donor/recipient fingerprints across dimensions for this seed.
     identity = {"seed": args.seed, "pair_sha256": pair_hash, "recipient_sha256": schedule_hash,
                 "sizes": [args.controlled_size, args.extra_size, args.invariance_size]}
-    identity_path = args.run_dir.parent / "shared_evaluation_identity_full_recipient_v2.json"
+    identity_name = (f"shared_evaluation_identity_different_seed{args.seed}.json" if mask_method else
+                     "shared_evaluation_identity_full_recipient_v2.json")
+    identity_path = args.run_dir.parent / identity_name
     with identity_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if identity_path.exists() and json.loads(identity_path.read_text()) != identity:
             raise RuntimeError("Evaluation banks differ across dimensions; inspect data/settings")
         if not identity_path.exists():
             write_json(identity_path, identity)
-    write_json(args.run_dir / "evaluation_settings_full_recipient_v2.json", settings)
+    settings_name = "evaluation_settings_different.json" if mask_method else "evaluation_settings_full_recipient_v2.json"
+    write_json(args.run_dir / settings_name, settings)
     sizes = {"controlled": args.controlled_size, "extra": args.extra_size, "invariance": args.invariance_size}
     counts = {"controlled": args.controlled_size, "sensitive": args.controlled_size + args.extra_size,
               "invariance": args.invariance_size}
@@ -449,9 +499,15 @@ def main():
     clean_at_cache = {}
     hashes = {}
     sdas_at = {}
-    recipient.VERIFY_SAVED_DEPENDENCIES = True
+    if not mask_method:
+        recipient.VERIFY_SAVED_DEPENDENCIES = True
+
+    def handle(paths, layer, variable):
+        return get_handle(paths, layer, variable, device, args.dim, args.seed,
+                          mask_method, getattr(args, "feature_basis", None))
+
     for method, root in roots:
-        records = {setting: [] for setting in FOLDERS}
+        records = {setting: [] for setting in folders}
         handles_cache = {"AT": {}, "AP": {}}
         ap_cache = {}
         clean_cache = {}
@@ -465,31 +521,39 @@ def main():
                                               "paths": recipient.paths_for(root, *layers)}, dependency_cache)
             artifacts = {var: [file_hash(path, hashes) for path in paths[var]] for var in VARS}
             signature = digest({"settings": settings, "layers": layers, "artifacts": artifacts})
-            outputs = {s: root / folder / name / "metrics.json" for s, folder in FOLDERS.items()}
+            outputs = {s: root / folder / name / "metrics.json" for s, folder in folders.items()}
             # Validate shared AT even if this configuration has cached results.
             at_key = paths["AT"]
             if at_key not in handles_cache["AT"]:
-                handles_cache["AT"][at_key] = get_handle(at_key, at, "AT", device, args.dim, args.seed)
+                if mask_method:
+                    handles_cache["AT"].clear()
+                    ap_induced_cache.clear()
+                handles_cache["AT"][at_key] = handle(at_key, at, "AT")
             at_handle, at_basis_hash = handles_cache["AT"][at_key]
             at_identity = (at, at_basis_hash, artifacts["AT"][1])
             if method == "SDAS":
                 sdas_at[at] = at_identity
-            elif sdas_at[at] != at_identity:
+            elif method == "GDAS" and sdas_at[at] != at_identity:
                 raise RuntimeError(f"GDAS AT is not identical to SDAS AT: {root}, L{at}")
             cached = {s: read_result(path, signature, args.force) for s, path in outputs.items()}
             if all(value is not None for value in cached.values()):
                 for s, value in cached.items():
                     for var in VARS:
                         checked_metrics(value["metrics"][var], var, counts[s])
-                    check_recipient_metrics(value["recipient"], counts[s])
+                    check_recipient_metrics(value["recipient"], counts[s], conditions)
                     records[s].append(value)
                 print(f"[cached] {root.name} {name}", flush=True)
+                del at_handle
                 continue
             ap_key = paths["AP"]
             if ap_key not in handles_cache["AP"]:
-                handles_cache["AP"][ap_key] = get_handle(ap_key, ap, "AP", device, args.dim, args.seed)
+                if mask_method:
+                    # A dense four-token AP mask can occupy hundreds of MB.
+                    handles_cache["AP"].clear()
+                    ap_induced_cache.clear()
+                handles_cache["AP"][ap_key] = handle(ap_key, ap, "AP")
             ap_handle, _ = handles_cache["AP"][ap_key]
-            c_handle, _ = get_handle(paths["C"], c, "C", device, args.dim, args.seed)
+            c_handle, _ = handle(paths["C"], c, "C")
             handles = {"AT": at_handle, "AP": ap_handle, "C": c_handle}
             print(f"[{root.name} {index}/{len(configs)}] {name}", flush=True)
             metrics = {}
@@ -525,15 +589,18 @@ def main():
                 induced_key = (setting, at_identity, ap_key)
                 scores, induced = eval_induced_recipients_all(
                     model, tokenizer, banks[setting], recipient_banks[setting], handles, layers,
-                    args.batch_size, args.output_space, ap_induced_cache.get(induced_key),
+                    args.batch_size, args.output_space, ap_induced_cache.get(induced_key), conditions,
                 )
                 ap_induced_cache[induced_key] = induced
                 scores = {k: {m: float(v) for m, v in vals.items()} for k, vals in scores.items()}
-                recipient_results[setting] = check_recipient_metrics(scores, sizes[setting])
+                recipient_results[setting] = check_recipient_metrics(scores, sizes[setting], conditions)
             pooled_recipient = {family: pool(recipient_results["controlled"][family], recipient_results["extra"][family], args.controlled_size, args.extra_size) for family in ("AP_only", "C_only")}
-            check_recipient_metrics(pooled_recipient, counts["sensitive"])
+            check_recipient_metrics(pooled_recipient, counts["sensitive"], conditions)
             base = {"at_layer": at, "ap_layer": ap, "c_layer": c, "seed": args.seed, "dim": args.dim,
-                    "signature": signature, "protocol": VERSION}
+                    "signature": signature, "protocol": version}
+            if mask_method:
+                base.update(method=mask_method, feature_basis=args.feature_basis,
+                            widths={v: handles[v][4]["active_width"] for v in VARS})
             controlled = {**base, "n_examples_per_variable": counts["controlled"],
                           "eval_pair_types": {v: [f"{v}_only"] for v in VARS}, "eval_changing_only": True,
                           "metrics": metrics["controlled"], "clean": clean["controlled"],
@@ -555,13 +622,13 @@ def main():
             for setting, value in (("controlled", controlled), ("sensitive", sensitive), ("invariance", invariant)):
                 write_json(outputs[setting], value)
                 records[setting].append(value)
-            del c_handle, handles
-        for setting in FOLDERS:
+            del at_handle, c_handle, ap_handle, handles
+        for setting in folders:
             if len(records[setting]) != len(configs):
                 raise RuntimeError(f"Incomplete {setting} evaluation for {root}")
-            write_json(root / FOLDERS[setting] / "eval_settings.json",
+            write_json(root / folders[setting] / "eval_settings.json",
                        {**settings, "setting": setting, "n_examples_per_variable": counts[setting]})
-        save_summaries(root, records, args.seed)
+        save_summaries(root, records, args.seed, folders)
         print(f"[DONE] {root.name}: {len(configs)} configs x 3 settings", flush=True)
         # AP donor states may be large; release before loading the next method.
         del handles_cache, ap_induced_cache, ap_cache, clean_cache

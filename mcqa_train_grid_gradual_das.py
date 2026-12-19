@@ -32,6 +32,7 @@ import shutil
 from pathlib import Path
 
 import torch
+from mcqa_mask_ops import project, swap_delta
 
 import mcqa_gradual_das_ap_cross_tokens as ap_module
 from mcqa_gradual_das import (
@@ -237,7 +238,7 @@ def run_das_intervention_generic(model, bank, source_states, Q, layer, output_id
             original_shape = base_states.shape
             base_flat = flatten_states(base_states)
             donor_flat = flatten_states(donor)
-            new_flat = base_flat + ((donor_flat - base_flat) @ Q) @ Q.T
+            new_flat = base_flat + swap_delta(base_flat, donor_flat, Q)
 
             if positions.ndim == 1:
                 new_hidden[rows, positions, :] = new_flat.to(hidden.dtype)
@@ -427,13 +428,13 @@ def projected_swap_state(base_state, source_state, Q):
     original_shape = base_state.shape
     base_flat = base_state.reshape(base_state.shape[0], -1).to(Q.device).float()
     source_flat = source_state.reshape(source_state.shape[0], -1).to(Q.device).float()
-    swapped_flat = base_flat + ((source_flat - base_flat) @ Q) @ Q.T
+    swapped_flat = base_flat + swap_delta(base_flat, source_flat, Q)
     return swapped_flat.reshape(original_shape)
 
 
 def readout_prediction(states, Q, W, b):
     flat = states.reshape(states.shape[0], -1).to(Q.device).float()
-    logits = (flat @ Q) @ W.T + b
+    logits = project(flat, Q) @ W.T + b
     return logits.argmax(dim=-1).cpu()
 
 
@@ -489,7 +490,7 @@ def run_ap_with_at_restoration(model, bank, source_ap, base_at, Q_ap, ap_layer, 
             current_ap = hidden[rows[:, None], ap_positions, :].float()
             current_flat = current_ap.reshape(num_examples, -1)
             donor_flat = donor_ap.reshape(num_examples, -1).float()
-            new_flat = current_flat + ((donor_flat - current_flat) @ Q_ap) @ Q_ap.T
+            new_flat = current_flat + swap_delta(current_flat, donor_flat, Q_ap)
             new_hidden[rows[:, None], ap_positions, :] = new_flat.reshape_as(current_ap).to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]
@@ -499,7 +500,7 @@ def run_ap_with_at_restoration(model, bank, source_ap, base_at, Q_ap, ap_layer, 
             hidden = output[0] if isinstance(output, tuple) else output
             new_hidden = hidden.clone()
             current_at = hidden[rows, at_position, :].float()
-            restored_at = current_at + ((clean_base_at.float() - current_at) @ Q_at) @ Q_at.T
+            restored_at = current_at + swap_delta(current_at, clean_base_at.float(), Q_at)
             new_hidden[rows, at_position, :] = restored_at.to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]
@@ -549,7 +550,7 @@ def run_c_with_ap_restoration(model, bank, source_c, base_ap, Q_c, c_layer, c_to
             hidden = output[0] if isinstance(output, tuple) else output
             new_hidden = hidden.clone()
             current_c = hidden[rows, c_position, :].float()
-            new_c = current_c + ((donor_c.float() - current_c) @ Q_c) @ Q_c.T
+            new_c = current_c + swap_delta(current_c, donor_c.float(), Q_c)
             new_hidden[rows, c_position, :] = new_c.to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]
@@ -561,7 +562,7 @@ def run_c_with_ap_restoration(model, bank, source_c, base_ap, Q_c, c_layer, c_to
             current_ap = hidden[rows[:, None], ap_positions, :].float()
             current_flat = current_ap.reshape(num_examples, -1)
             base_flat = clean_base_ap.reshape(num_examples, -1).float()
-            restored_flat = current_flat + ((base_flat - current_flat) @ Q_ap) @ Q_ap.T
+            restored_flat = current_flat + swap_delta(current_flat, base_flat, Q_ap)
             new_hidden[rows[:, None], ap_positions, :] = restored_flat.reshape_as(current_ap).to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]
@@ -606,7 +607,7 @@ def run_c_with_at_restoration(model, bank, source_c, base_at, Q_c, c_layer, c_to
             hidden = output[0] if isinstance(output, tuple) else output
             new_hidden = hidden.clone()
             current_c = hidden[rows, c_position, :].float()
-            new_c = current_c + ((donor_c.float() - current_c) @ Q_c) @ Q_c.T
+            new_c = current_c + swap_delta(current_c, donor_c.float(), Q_c)
             new_hidden[rows, c_position, :] = new_c.to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]
@@ -616,7 +617,7 @@ def run_c_with_at_restoration(model, bank, source_c, base_at, Q_c, c_layer, c_to
             hidden = output[0] if isinstance(output, tuple) else output
             new_hidden = hidden.clone()
             current_at = hidden[rows, at_position, :].float()
-            restored_at = current_at + ((clean_base_at.float() - current_at) @ Q_at) @ Q_at.T
+            restored_at = current_at + swap_delta(current_at, clean_base_at.float(), Q_at)
             new_hidden[rows, at_position, :] = restored_at.to(hidden.dtype)
             if isinstance(output, tuple):
                 return (new_hidden,) + output[1:]

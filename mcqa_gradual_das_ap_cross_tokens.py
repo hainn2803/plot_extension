@@ -3,6 +3,7 @@
 import os
 
 import torch
+from mcqa_mask_ops import swap_delta
 import torch.nn.functional as F
 
 from mcqa_gradual_das import LearnedSubspace, answer_label_ids, answer_logits, output_iia, output_label_ids, output_targets, set_seed, collect_joint_token_states_in_single_layer
@@ -41,7 +42,8 @@ def run_ap_intervention_and_capture_at(model, bank, source_ap, Q_ap, ap_layer, a
 
             new_hidden = hidden.clone() # batch, pos, hidd
             collected_base = new_hidden[rows[:, None], list_tok_pos_ids, :] # batch, num_pos_collected, hidd
-            new_collected_base = collected_base.reshape(num_batch, -1) + torch.matmul(torch.matmul((donor.reshape(num_batch, -1) - collected_base.reshape(num_batch, -1)), Q_ap), Q_ap.T) # batch, num_pos_collected x hidd
+            flat = collected_base.reshape(num_batch, -1).float()
+            new_collected_base = flat + swap_delta(flat, donor.reshape(num_batch, -1), Q_ap)
             new_collected_base = new_collected_base.reshape(num_batch, len(list_ap_token_positions), -1) # batch, num_pos_collected, hidd
             new_hidden[rows[:, None], list_tok_pos_ids, :] = new_collected_base[rows[:, None], torch.arange(len(list_ap_token_positions), device=device), :].to(hidden.dtype)
 
@@ -101,7 +103,7 @@ def run_frozen_at_mediator(model, bank, generated_at, Q_at, at_layer, output_ids
 
             new_hidden = hidden.clone()
             base = hidden[rows, position].float()
-            delta = ((donor.float() - base) @ Q_at) @ Q_at.T
+            delta = swap_delta(base, donor.float(), Q_at)
             new_hidden[rows, position] = (base + delta).to(hidden.dtype)
 
             if isinstance(output, tuple):

@@ -1,0 +1,242 @@
+"""Controlled MCQA fitting, with three distinct token sites and a common layer grid."""
+
+import hashlib
+import random
+
+import torch
+
+from mcqa_dbm import (
+    collect_source_states, fit_site_pca, gate_to_basis, mask_accuracy,
+    run_mask_intervention, slice_mask_bank, train_dbm,
+)
+from mcqa_gradual_das import answer_label_ids
+from mcqa_plot import VARIABLES, coarse_shortlist, fit_plot, plot_candidates, plot_cost
+
+POSITIONS = {"C": "color", "AP": ["color_0", "color_1", "color_2", "color_3"], "AT": "last_token"}
+
+
+def controlled_banks(model, tokenizer, args, seed):
+    """Use exactly the controlled quota, shuffle and correctness filters of SDAS."""
+    import mcqa_train_gradual_efficient_v2 as gdas
+    import mcqa_load_randomized_ap_at_c as loader
+
+    saved = gdas.TRAIN_PAIR_TYPES, gdas.CAL_TEST_PAIR_TYPES, gdas.CHANGING_ONLY_CAL_TEST
+    try:
+        gdas.TRAIN_PAIR_TYPES = {v: [v + "_only"] for v in VARIABLES}
+        gdas.CAL_TEST_PAIR_TYPES = {v: [v + "_only"] for v in VARIABLES}
+        gdas.CHANGING_ONLY_CAL_TEST = True
+        banks = gdas.make_banks(model, tokenizer, args.data_path, args.train_size, args.cal_size,
+                                0, args.batch_size, seed, with_test=False)
+    finally:
+        gdas.TRAIN_PAIR_TYPES, gdas.CAL_TEST_PAIR_TYPES, gdas.CHANGING_ONLY_CAL_TEST = saved
+    for var, (train, cal, _) in banks.items():
+        for bank, n in [(train, args.train_size), (cal, args.cal_size)]:
+            if len(bank["pairs"]) != n or set(bank["pair_types"]) != {var + "_only"}:
+                raise ValueError(f"Expected {n} controlled {var} pairs")
+
+    # Same factual readout sampling as build_shared_readout_banks. Build the
+    # color vocabulary from TRAIN alone so no test labels inform the probe.
+    data = loader.load_generated_dataset(args.data_path)
+    colors = loader.color_to_class({"train": data["train"]})
+    shared = []
+    for split, n, rng in (("train", args.readout_train_size, seed),
+                          ("validation", args.readout_val_size, seed + 1)):
+        rows = list(data[split])
+        random.Random(rng).shuffle(rows)
+        good = loader.factual_rows_correct(model, tokenizer, rows, args.batch_size)
+        if len(good) < n:
+            raise ValueError(f"{split}: found {len(good)} correct factual examples, need {n}")
+        shared.append(loader.factual_bank(good[:n], tokenizer, colors))
+    return banks, tuple(shared)
+
+
+def save_tensor(path, obj):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(path)
+
+
+def site_width(model, var):
+    pos = POSITIONS[var]
+    return model.config.hidden_size * (len(pos) if isinstance(pos, list) else 1)
+
+
+class PlotSearch:
+    """Share fixed TRAIN subsets and factual logits across sites and resolutions."""
+
+    def __init__(self, model, tokenizer, banks, args, seed):
+        self.model, self.tokenizer, self.banks, self.args = model, tokenizer, banks, args
+        self.letters = answer_label_ids(tokenizer)
+        self.indices, self.labels, self.factual = {}, {}, {}
+        for var in VARIABLES:
+            bank = banks[var][0]
+            n = len(bank["base_input_ids"])
+            ix = torch.arange(n)
+            if args.plot_train_size and args.plot_train_size < n:
+                ix = torch.randperm(n, generator=torch.Generator().manual_seed(seed))[:args.plot_train_size]
+            self.indices[var] = ix
+            self.labels[var] = (bank["base_answer_label_ids"][ix],
+                                bank["intervention_targets"][f"Y_after_{var}_intervene"][ix])
+
+    def inputs(self, layer, var, components=None):
+        # All three TRAIN families are patched at the SAME candidate site.
+        pos = POSITIONS[var]
+        bs = self.args.batch_size
+        width = site_width(self.model, var) if components is None else components.shape[1]
+        sources = {}
+        for family, ix in self.indices.items():
+            bank = self.banks[family][0]
+            subset = {k: bank[k][ix] for k in ("source_input_ids", "source_attention_mask")}
+            subset["source_position_by_id"] = {k: v[ix] for k, v in bank["source_position_by_id"].items()}
+            sources[family] = collect_source_states(self.model, subset, layer, pos, bs)
+
+        def logits_for(family, mask):
+            if mask is None and family in self.factual:
+                return self.factual[family]
+            bank = self.banks[family][0]
+            ix = self.indices[family]
+            gate = torch.zeros(width) if mask is None else mask
+            chunks = []
+            for start in range(0, len(ix), bs):
+                sl = slice(start, start + bs)
+                mini = slice_mask_bank(bank, ix[sl])
+                chunks.append(run_mask_intervention(
+                    self.model, mini, sources[family][sl], gate, layer, self.letters,
+                    pos, components).cpu())
+            out = torch.cat(chunks)
+            if mask is None:
+                self.factual[family] = out
+            return out
+        return width, logits_for
+
+    def scorer(self, var, layer, components=None):
+        bank, pos = self.banks[var][1], POSITIONS[var]
+        bs = self.args.batch_size
+        source = collect_source_states(self.model, bank, layer, pos, bs)
+
+        def evaluate(gate):
+            return mask_accuracy(self.model, self.tokenizer, bank, source, gate, layer,
+                                 pos, var, bs, self.args.output_space, components)
+        return evaluate
+
+    @torch.no_grad()
+    def coarse(self, layers):
+        # One column per depth. Each row uses that variable's prescribed
+        # MCQA site (including all four option tokens for AP).
+        args = self.args
+        costs = torch.empty(len(VARIABLES), len(layers))
+        for col, layer in enumerate(layers):
+            for row, var in enumerate(VARIABLES):
+                width, fn = self.inputs(layer, var)
+                costs[row, col] = plot_cost(width, width, fn, self.labels,
+                                            args.plot_signature_mode)[row, 0]
+                del fn
+            print(f"[PLOT Stage A] layer {layer} costs={costs[:, col].tolist()}", flush=True)
+
+        def full_layer_iia(var, layer):
+            return self.scorer(var, layer)(torch.ones(site_width(self.model, var)))
+        return coarse_shortlist(layers, costs, args.plot_layer_epsilon, args.plot_layer_betas,
+                                args.plot_layer_top_k, full_layer_iia)
+
+    @torch.no_grad()
+    def fine(self, layer, var, components, root):
+        args = self.args
+        pcs_sha256 = None
+        if components is not None:
+            pcs_sha256 = hashlib.sha256(components.numpy().tobytes()).hexdigest()
+            components = components.to(next(self.model.parameters()).device)
+        evaluate = self.scorer(var, layer, components)
+        history, best, fn = [], None, None
+        for block in args.plot_block_sizes:
+            # Resume a long feature sweep without recomputing completed fits.
+            path = root / "stage_b" / f"{var}_L{layer}_b{block}.pt"
+            def cached(cache_file):
+                saved = torch.load(cache_file, map_location="cpu", weights_only=True)
+                if saved["pcs_sha256"] != pcs_sha256:
+                    raise ValueError(f"PCA changed since {cache_file}. Use a new result root.")
+                return saved
+
+            if path.is_file():
+                fit = cached(path)
+            else:
+                if fn is None:
+                    width, fn = self.inputs(layer, var, components)
+                print(f"[PLOT Stage B] {var} L{layer} width={width} block={block}", flush=True)
+                progress = path.with_suffix(".progress")
+                resume = cached(progress) if progress.exists() else None
+
+                def save_progress(state):
+                    save_tensor(progress, dict(state, pcs_sha256=pcs_sha256))
+
+                fit = fit_plot(width, block, fn, self.labels, epsilon=args.plot_epsilon,
+                               resume=resume, save_progress=save_progress,
+                               beta=args.plot_beta, signature_mode=args.plot_signature_mode)
+                fit["pcs_sha256"] = pcs_sha256
+                save_tensor(path, fit)
+                progress.unlink(missing_ok=True)
+            for gate, meta in plot_candidates(fit, var, args.plot_top_k, args.plot_strengths):
+                score = evaluate(gate)
+                if not 0 <= score <= 1:
+                    raise ValueError(f"Invalid {var} CAL IIA: {score}")
+                history.append(dict(meta, width=int((gate > 0).sum()), cal_iia=score))
+                if best is None or score > best["cal_iia"]:
+                    best = dict(cal_iia=score, gate=gate, selected=meta, fit=fit,
+                                subspace_dim=history[-1]["width"])
+        best.update(basis=gate_to_basis(best["gate"], components.cpu() if components is not None else None),
+                    train_indices=self.indices, history=history)
+        return best
+
+
+def train_handle(model, tokenizer, banks, args, seed, layer, var, root, search):
+    pos = POSITIONS[var]
+    components = None
+    extra = {}
+    if args.feature_basis == "pca":
+        components = fit_site_pca(model, {v: banks[v][0] for v in VARIABLES}, layer,
+                                  pos, args.pca_rank, args.batch_size)
+        extra["pca_rank"] = components.size(1)
+    elif args.feature_basis == "sae":
+        from mcqa_sae import SaeSite, load_sae
+        extra.update(sae_release=args.sae_release, sae_id=args.sae_id_template.format(layer=layer))
+        sae = load_sae(args.sae_release, extra["sae_id"], next(model.parameters()).device)
+        components = SaeSite(sae, len(pos) if isinstance(pos, list) else 1)
+
+    if search is not None:
+        info = search.fine(layer, var, components, root)
+    else:
+        info = train_dbm(model, tokenizer, banks[var][0], banks[var][1], layer, var,
+                         pos, args.epochs, args.lr, args.train_batch_size, args.batch_size,
+                         seed, output_space=args.output_space, components=components,
+                         regularization_coefficient=args.dbm_regularization)
+    info.update(method="plot" if search is not None else "dbm", layer=layer, variable=var,
+                token_position=pos, seed=seed, feature_basis=args.feature_basis,
+                output_space=args.output_space, **extra)
+    tensor = info["gate"] if args.feature_basis == "sae" else info["basis"]
+    info["basis_sha256"] = hashlib.sha256(tensor.contiguous().numpy().tobytes()).hexdigest()
+    return info
+
+
+def fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root, search, paths):
+    from mcqa_train_grid_gradual_das import fit_one_readout
+    handle, probe = paths
+    if not handle.is_file():
+        info = train_handle(model, tokenizer, banks, args, seed, layer, var, root, search)
+        save_tensor(handle, info)
+    else:
+        info = torch.load(handle, map_location="cpu", weights_only=False)
+    if not probe.is_file():
+        tmp = probe.with_suffix(".pt.tmp")
+        tmp.unlink(missing_ok=True)
+        fit_one_readout(model, handle, tmp, var, shared, POSITIONS[var], args.batch_size, seed)
+        tmp.replace(probe)
+    readout = torch.load(probe, map_location="cpu", weights_only=False)
+    if (info["variable"], info["layer"], info["seed"], info["feature_basis"],
+        info["method"], info["basis_sha256"]) != (var, layer, seed, args.feature_basis,
+        "plot" if search is not None else "dbm", readout["basis_sha256"]):
+        raise ValueError(f"Checkpoint/readout mismatch at {handle}")
+    selected = info.get("selected", {})
+    return dict(variable=var, layer=layer, seed=seed, cal_iia=info["cal_iia"],
+                readout_cal_acc=readout["readout_cal_acc"], best_epoch=info.get("best_epoch", ""),
+                width=info["subspace_dim"], feature_dim=info["gate"].numel(),
+                **{k: selected.get(k, "") for k in ("block_size", "top_k", "strength")})

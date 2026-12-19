@@ -11,3 +11,8 @@ python -m pip install torch==2.9.1 torchvision==0.24.1 torchaudio==2.9.1 --index
 
 python -m pip install -r requirements.txt
 
+
+## MCQA PLOT and DBM
+
+[Run the controlled mask pipeline](MCQA_MASKS.md) for two-stage PLOT and
+per-layer DBM, including native coordinates, PCA and Gemma Scope SAE (DBM).

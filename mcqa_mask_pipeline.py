@@ -1,0 +1,322 @@
+"""Train, select and test MCQA PLOT and DBM. Selection needs only Python."""
+import argparse
+import csv
+import hashlib
+import itertools
+import json
+import math
+from pathlib import Path
+from statistics import mean
+
+VARIABLES = ("C", "AP", "AT")
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("--stage", choices=("train", "select", "eval", "all"), default="all")
+    p.add_argument("--methods", choices=("plot", "dbm"), nargs="+")
+    p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
+    p.add_argument("--feature-basis", choices=("native", "identity", "pca", "sae"), default="native")
+    p.add_argument("--pca-rank", help="PCA rank cap, or 'full' for empirical rank (default 512)")
+    p.add_argument("--sae-release", default="gemma-scope-2b-pt-res-canonical")
+    p.add_argument("--sae-id-template", default="layer_{layer}/width_16k/canonical")
+    p.add_argument("--layers", default="all", help="all, comma-separated IDs or half-open ranges")
+    p.add_argument("--threshold-pct", type=float, default=5., help="CAL IIA window in percentage points")
+    p.add_argument("--result-root", type=Path, default=Path("results_mcqa_masks"))
+    p.add_argument("--data-path", default="randomized_copycolors_include_ap_at_no_distractor")
+    p.add_argument("--train-size", "--ft-size", type=int, default=800)
+    p.add_argument("--cal-size", type=int, default=400)
+    p.add_argument("--readout-train-size", type=int, default=1300)
+    p.add_argument("--readout-val-size", type=int, default=520)
+    p.add_argument("--controlled-size", type=int, default=300)
+    p.add_argument("--extra-size", type=int, default=300)
+    p.add_argument("--invariance-size", type=int, default=300)
+    p.add_argument("--batch-size", "--eval-batch-size", type=int, default=32)
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--output-space", choices=("full", "az"), default="full")
+    p.add_argument("--force", action="store_true", help="Recompute TEST metrics")
+    dbm = p.add_argument_group("DBM")
+    dbm.add_argument("--epochs", type=int, default=10)
+    dbm.add_argument("--train-batch-size", type=int, default=32)
+    dbm.add_argument("--lr", type=float, default=.01)
+    dbm.add_argument("--dbm-regularization", type=float, default=0.)
+    plot = p.add_argument_group("PLOT")
+    plot.add_argument("--plot-layer-top-k", type=int, default=6)
+    plot.add_argument("--plot-layer-epsilon", type=float, default=.5)
+    plot.add_argument("--plot-layer-betas", type=float, nargs="+", default=[.1, .3, 1., 3.])
+    plot.add_argument("--reuse-coarse-root", type=Path, help="Reuse compatible saved Stage A from a prior result root")
+    plot.add_argument("--plot-block-sizes", "--plot-block-size", type=int, nargs="+", default=[16, 32, 64, 128, 256])
+    plot.add_argument("--plot-top-k", type=int, nargs="+", default=[1, 2, 4, 8])
+    plot.add_argument("--plot-strengths", type=float, nargs="+", default=[.5, 1., 2., 4., 8., 16.])
+    plot.add_argument("--plot-epsilon", type=float, default=1.)
+    plot.add_argument("--plot-beta", type=float, help="Optional UOT penalty in Stage B (default balanced)")
+    plot.add_argument("--plot-train-size", type=int, default=0, help="Signature cap per TRAIN family, 0 for all")
+    plot.add_argument("--plot-signature-mode", default="family_label_delta_norm",
+                      choices=("family_label_delta_norm", "transition_label_delta_norm"))
+    args = p.parse_args(argv)
+    if args.feature_basis == "identity":
+        args.feature_basis = "native"
+    if args.methods is None:
+        args.methods = ["dbm"] if args.feature_basis == "sae" else ["plot", "dbm"]
+    if args.feature_basis == "sae" and "plot" in args.methods:
+        p.error("Gemma Scope SAE is available for DBM only")
+    if args.feature_basis == "pca":
+        if args.pca_rank == "full":
+            args.pca_rank = None
+        elif args.pca_rank is None:
+            args.pca_rank = 512
+        elif args.pca_rank.isdecimal() and int(args.pca_rank) > 0:
+            args.pca_rank = int(args.pca_rank)
+        else:
+            p.error("--pca-rank needs a positive integer or full")
+    elif args.pca_rank is not None:
+        p.error("--pca-rank requires --feature-basis pca")
+    if min(args.seeds) < 0 or any(len(set(xs)) != len(xs) for xs in (args.methods, args.seeds)):
+        p.error("Use distinct methods and distinct nonnegative seeds")
+    numbers = [args.train_size, args.cal_size, args.readout_train_size, args.readout_val_size,
+               args.controlled_size, args.extra_size, args.invariance_size, args.batch_size,
+               args.epochs, args.train_batch_size, args.lr, args.plot_layer_top_k,
+               args.plot_layer_epsilon, args.plot_epsilon, *args.plot_layer_betas,
+               *args.plot_block_sizes, *args.plot_top_k, *args.plot_strengths]
+    if args.plot_beta is not None:
+        numbers.append(args.plot_beta)
+    if not all(0 < x < math.inf for x in numbers):
+        p.error("Sizes, epochs, learning rate, strengths and transport parameters must be positive")
+    if (not 0 <= args.threshold_pct <= 100 or not 0 <= args.dbm_regularization < math.inf
+            or args.plot_train_size < 0):
+        p.error("Invalid CAL threshold, mask penalty or signature cap")
+    return args
+
+
+def run_dir(args, method, seed):
+    name = args.feature_basis
+    if name == "pca":
+        name = f"pca_r{args.pca_rank or 'full'}"
+    return args.result_root / name / f"{method}_seed_{seed}"
+
+
+def handle_paths(root, var, layer):
+    directory = root / "trained_handles" / f"{var}_L{layer}"
+    return directory / f"das_{var.lower()}.pt", directory / f"{var.lower()}_readout_LogisticRegression.pt"
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def write_json(path, obj):
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(obj, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    temp.replace(path)
+
+
+def write_csv(path, rows):
+    temp = path.with_suffix(".csv.tmp")
+    with temp.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    temp.replace(path)
+
+
+def layer_ids(spec, n):
+    if spec == "all":
+        return list(range(n))
+    layers = set()
+    for part in spec.split(","):
+        if ":" in part:
+            start, end = map(int, part.split(":"))
+            layers.update(range(start, end))
+        else:
+            layers.add(int(part))
+    if not layers or min(layers) < 0 or max(layers) >= n:
+        raise ValueError(f"Layers must be in [0, {n-1}]")
+    return sorted(layers)
+
+
+def manifest_for(model, tokenizer, args, method, seed, layers, banks, shared):
+    from mcqa_mask_training import POSITIONS
+    from mcqa_train_gradual_efficient_v2 import dataset_stamp
+    keys = (["epochs", "lr", "dbm_regularization", "train_batch_size"] if method == "dbm"
+            else [k for k in vars(args) if k.startswith("plot_")])
+    if args.feature_basis == "sae":
+        keys += ["sae_release", "sae_id_template"]
+    # Compare actual selected pairs across reruns. Each seed samples its own banks.
+    pairs = {v: [b["pairs"] for b in banks[v][:2]] for v in VARIABLES}
+    pairs["factual"] = [bank["prompts"] for bank in shared]
+    digest = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
+    return dict(version=1, method=method, seed=seed, layers=layers, positions=POSITIONS,
+                feature_basis=args.feature_basis, pca_rank=args.pca_rank, model=model.config._name_or_path,
+                tokenizer=getattr(tokenizer, "name_or_path", None), output_space=args.output_space,
+                data=dataset_stamp(args.data_path), sampled_sha256=digest, batch_size=args.batch_size,
+                train_size=args.train_size, cal_size=args.cal_size,
+                readout_sizes=[args.readout_train_size, args.readout_val_size],
+                params={k: getattr(args, k) for k in keys})
+
+
+def stage_a_signature(manifest):
+    shared = {k: v for k, v in manifest.items() if k not in ("params", "feature_basis", "pca_rank")}
+    shared["params"] = {k: v for k, v in manifest["params"].items()
+                        if k.startswith("plot_layer_") or k in ("plot_train_size", "plot_signature_mode")}
+    return shared
+
+
+def shortlist_for(root, manifest):
+    layers = manifest["layers"]
+    if manifest["method"] == "dbm":
+        return {v: layers for v in VARIABLES}
+    coarse = read_json(root / "coarse_layers.json")
+    if coarse["signature"] != stage_a_signature(manifest):
+        raise ValueError(f"Incompatible Stage A in {root}")
+    selected = coarse["shortlist"]
+    n = min(len(layers), manifest["params"]["plot_layer_top_k"])
+    if coarse["layers"] != layers or any(
+        len(selected[v]) != n or len(set(selected[v])) != n or not set(selected[v]) <= set(layers)
+        for v in VARIABLES
+    ):
+        raise ValueError(f"Invalid UOT shortlist in {root}")
+    return selected
+
+
+def train_run(model, tokenizer, args, method, seed, banks, shared):
+    from mcqa_mask_training import PlotSearch, fit_cell
+    root = run_dir(args, method, seed)
+    root.mkdir(parents=True, exist_ok=True)
+    layers = layer_ids(args.layers, len(model.model.layers))
+    manifest = manifest_for(model, tokenizer, args, method, seed, layers, banks, shared)
+    path = root / "run_manifest.json"
+    if path.exists():
+        if read_json(path) != manifest:
+            raise ValueError(f"Changed settings or training data in {root}. Use a fresh --result-root.")
+    elif any(root.iterdir()):
+        raise ValueError(f"Missing manifest for nonempty {root}")
+    else:
+        write_json(path, manifest)
+    search = None
+    if method == "plot":
+        search = PlotSearch(model, tokenizer, banks, args, seed)
+        coarse_path = root / "coarse_layers.json"
+        if not coarse_path.exists():
+            if args.reuse_coarse_root:
+                previous = args.reuse_coarse_root / root.name
+                if not (previous / "coarse_layers.json").is_file():
+                    previous = args.reuse_coarse_root / root.parent.name / root.name
+                shortlist_for(previous, manifest)
+                coarse = read_json(previous / "coarse_layers.json")
+            else:
+                coarse = search.coarse(layers)
+                coarse["signature"] = stage_a_signature(manifest)
+            write_json(coarse_path, coarse)
+    shortlist = shortlist_for(root, manifest)
+    print(f"[{method} seed {seed}] {shortlist}", flush=True)
+    summary = []
+    for layer in layers:
+        for var in VARIABLES:
+            if layer not in shortlist[var]:
+                continue
+            row = fit_cell(model, tokenizer, banks, shared, args, seed, layer, var, root,
+                           search, handle_paths(root, var, layer))
+            print(f"[{method}] {var} L{layer} CAL={row['cal_iia']:.4f} width={row['width']}", flush=True)
+            summary.append(row)
+            write_csv(root / "summary.csv", summary)
+
+
+def select_layers(args, method):
+    reference, scores, hashes = None, {}, {}
+    for seed in args.seeds:
+        root = run_dir(args, method, seed)
+        manifest = read_json(root / "run_manifest.json")
+        if (manifest["method"], manifest["seed"], manifest["feature_basis"], manifest["pca_rank"]) != (
+                method, seed, args.feature_basis, args.pca_rank):
+            raise ValueError(f"Unexpected method, seed or basis in {root}")
+        settings = {k: v for k, v in manifest.items() if k not in ("seed", "sampled_sha256")}
+        if reference is not None and settings != reference:
+            raise ValueError("Cannot pool mismatched training settings across seeds")
+        reference = settings
+        shortlisted = shortlist_for(root, manifest)
+        expected = {(v, l) for v in VARIABLES for l in shortlisted[v]}
+        summary = root / "summary.csv"
+        hashes[str(seed)] = hashlib.sha256(summary.read_bytes()).hexdigest()
+        with summary.open() as f:
+            for row in csv.DictReader(f):
+                key = row["variable"], int(row["layer"])
+                score = float(row["cal_iia"])
+                if int(row["seed"]) != seed or key not in expected or not 0 <= score <= 1:
+                    raise ValueError(f"Invalid or duplicate CAL result {row} in {root}")
+                for path in handle_paths(root, *key):
+                    if not path.is_file():
+                        raise FileNotFoundError(path)
+                expected.remove(key)
+                scores.setdefault(key, []).append(score)
+        if expected:
+            raise ValueError(f"Incomplete CAL sweep in {root}: missing {sorted(expected)}")
+    rows = [dict(variable=v, layer=l, cal_iia=mean(values), n_seeds=len(values))
+            for (v, l), values in sorted(scores.items()) if len(values) == len(args.seeds)]
+    selected = {}
+    for v in VARIABLES:
+        per_layer = {r["layer"]: r["cal_iia"] for r in rows if r["variable"] == v}
+        if not per_layer:
+            raise ValueError(f"No shared {v} layers across seeds. Inspect UOT shortlists.")
+        cutoff = max(per_layer.values()) - args.threshold_pct / 100
+        selected[v] = [l for l, score in per_layer.items() if score >= cutoff - 1e-12]
+    triples = [dict(AT_layer=at, AP_layer=ap, C_layer=c) for at, ap, c in
+               itertools.product(selected["AT"], selected["AP"], selected["C"]) if c < ap < at]
+    if not triples:
+        raise ValueError(f"No C < AP < AT configurations within {args.threshold_pct} pp: {selected}")
+    choice = dict(method=method, feature_basis=args.feature_basis, seeds=args.seeds, layers=selected,
+                  threshold_pct=args.threshold_pct, configs=triples, summary_sha256=hashes)
+    for seed in args.seeds:
+        root = run_dir(args, method, seed)
+        write_csv(root / "cal_mean.csv", rows)
+        write_csv(root / f"selected_layers_{method}.csv", triples)
+        write_json(root / f"selected_layers_{method}.json", choice)
+    print(f"[{method}] {selected}, {len(triples)} configurations", flush=True)
+    return choice
+
+
+def evaluate(model, tokenizer, args, method, seed):
+    from mcqa_eval_all_settings import evaluate_masks
+    from mcqa_train_gradual_efficient_v2 import dataset_stamp
+    root = run_dir(args, method, seed)
+    choice = read_json(root / f"selected_layers_{method}.json")
+    manifest = read_json(root / "run_manifest.json")
+    if (choice["method"] != method or seed not in choice["seeds"]
+            or manifest["model"] != model.config._name_or_path or manifest["seed"] != seed
+            or manifest["feature_basis"] != args.feature_basis or manifest["pca_rank"] != args.pca_rank
+            or manifest["output_space"] != args.output_space or manifest["data"] != dataset_stamp(args.data_path)
+            or choice["summary_sha256"][str(seed)] != hashlib.sha256((root / "summary.csv").read_bytes()).hexdigest()):
+        raise ValueError(f"Stale selection or evaluation settings mismatch for {root}")
+    configs = [(r["AT_layer"], r["AP_layer"], r["C_layer"]) for r in choice["configs"]]
+    options = argparse.Namespace(**vars(args), seed=seed)
+    evaluate_masks(model, tokenizer, root, method, configs, options)
+
+
+def load_model(args):
+    from mcqa_neural_net import load_gemma_model
+    return load_gemma_model(args.device)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.stage != "select":
+        from mcqa_gradual_das import set_seed
+        model, tokenizer = load_model(args)
+        model.eval().requires_grad_(False)
+    if args.stage in ("train", "all"):
+        from mcqa_mask_training import controlled_banks
+        for seed in args.seeds:
+            set_seed(seed)
+            banks, shared = controlled_banks(model, tokenizer, args, seed)
+            for method in args.methods:
+                train_run(model, tokenizer, args, method, seed, banks, shared)
+    if args.stage in ("select", "all"):
+        for method in args.methods:
+            select_layers(args, method)
+    if args.stage in ("eval", "all"):
+        for seed in args.seeds:
+            for method in args.methods:
+                evaluate(model, tokenizer, args, method, seed)
+
+
+if __name__ == "__main__":
+    main()
