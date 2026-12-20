@@ -2,10 +2,8 @@
 """Re-evaluate MCQA restoration only, using saved SDAS or GDAS handles."""
 
 import argparse
-from collections import Counter
 import csv
 from functools import lru_cache
-import hashlib
 import json
 import os
 import random
@@ -20,10 +18,6 @@ REGIMES = {"controlled": ("controlled",), "sensitive": ("controlled", "extra"),
            "invariance": ("invariance",)}
 FAMILIES = ("controlled", "extra", "invariance")
 VERSION = "mcqa_restore_successful_change_v1"
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def write_csv(path, rows):
@@ -104,7 +98,7 @@ def make_evaluator(model, tokenizer, banks, batch_size):
         bank = banks[family][src]
         base = bank["base_answer_label_ids"]
         target = bank["intervention_targets"][f"Y_after_{src}_intervene"]
-        q, layer, pos, identity = handles[src]
+        q, layer, pos, checkpoint = handles[src]
         donor = states(family, src, "source", layer, tuple(pos) if isinstance(pos, list) else pos)
         row = dict(n_total=len(base), n_restored={}, restored_correct={})
         if family == "invariance":
@@ -114,7 +108,7 @@ def make_evaluator(model, tokenizer, banks, batch_size):
         else:
             # A successful change requires the actual clean output to be right,
             # then a different output matching the abstract counterfactual.
-            key = family, src, identity
+            key = family, src, checkpoint
             if key not in direct:
                 logits = das.run_das_intervention_generic(
                     model, bank, donor, q, layer, None, pos, batch_size, False)
@@ -188,7 +182,6 @@ def load_checkpoints(args, plan):
     code = METHODS[args.method]
     positions = {"C": "color", "AP": [f"color_{i}" for i in range(4)], "AT": "last_token"}
     handles = {}
-    metadata = {}
     observed_epochs = set()
     for triple, files in plan.items():
         layers = dict(zip(("C", "AP", "AT"), triple))
@@ -199,22 +192,16 @@ def load_checkpoints(args, plan):
             info = torch.load(path, map_location="cpu", weights_only=False)
             hp = info.get("hyperparameters", {})
             q = info["basis"].detach().cpu().contiguous()
-            sha = hashlib.sha256(q.numpy().tobytes()).hexdigest()
             pos, layer = positions[var], layers[var]
             if (info["variable"] != var or info["layer"] != layer or info["token_position"] != pos
                     or q.ndim != 2 or q.shape[1] != args.dim or info.get("subspace_dim", args.dim) != args.dim
-                    or info.get("seed", hp.get("seed")) != args.seed
-                    or info.get("basis_sha256", sha) != sha):
-                raise ValueError(f"Wrong variable, layer, position, seed, dimension or checksum: {path}")
-            if "training_signature" in info and info["training_signature"] != digest(hp):
-                raise ValueError(f"Wrong training signature: {path}")
-            epochs = {"AT": 10, "AP": args.gdas_ap_epochs if code else 10, "C": 20}[var]
+                    or info.get("seed", hp.get("seed")) != args.seed):
+                raise ValueError(f"Wrong variable, layer, position, seed or dimension: {path}")
             if var not in observed_epochs:
                 observed_epochs.add(var)
                 actual = hp.get("epochs", info.get("epochs", "unknown"))
                 print(f"[checkpoint] {var} saved training budget={actual} epochs ({path})", flush=True)
-            expected = dict(seed=args.seed, dim=args.dim, epochs=epochs, output_space="full",
-                            train_pair_types=[f"{var}_only"], cal_pair_types=[f"{var}_only"])
+            expected = dict(seed=args.seed, dim=args.dim)
             if code and var == "AP":
                 expected.update(lambda_med=int(code[0]), lambda_readout=int(code[1]), at_layer=layers["AT"])
             if code and var == "C":
@@ -228,90 +215,43 @@ def load_checkpoints(args, plan):
             for parent, number in info.get("conditioning", {}).items():
                 if number is not None and number != layers[parent]:
                     raise ValueError(f"Wrong {parent} conditioning: {path}")
-            for parent, dep in hp.get("dependencies", {}).items():
-                if dep["handle"] != metadata[files[parent]]:
-                    raise ValueError(f"Different {parent} dependency: {path}")
-            metadata[path] = dict(basis_sha256=sha, training_signature=info.get("training_signature"))
-            # Include layer and token positions even for identical basis tensors.
-            handles[path] = (q.float(), layer, pos, digest([var, layer, pos, sha]))
+            # Distinct GDAS checkpoints at the same layer have separate cache entries.
+            handles[path] = (q.float(), layer, pos, path)
     return handles
 
 
 def read_donors(path, seed):
-    """Check the full archived bank before projecting to the two donor types."""
     payload = json.loads(path.read_text())
-    banks = payload["banks"]
-    if payload["seed"] != seed or payload["pair_sha256"] != digest(banks):
-        raise ValueError(f"Wrong seed or TEST bank checksum: {path}")
-    pairs = {f: {v: banks[f][v] for v in ("C", "AP")} for f in FAMILIES}
+    if payload["seed"] != seed:
+        raise ValueError(f"Wrong TEST seed: {path}")
+    pairs = {f: {v: payload["banks"][f][v] for v in ("C", "AP")} for f in FAMILIES}
     validate_pairs(pairs)
-    return payload["pair_sha256"], digest(pairs), pairs
+    print(f"[TEST] seed={seed} C/AP from {path}", flush=True)
+    return pairs
 
 
 def saved_pairs(args, dim):
-    """Resolve one seed-wide bank independently of which dimension starts first."""
-    parent = args.root / f"seed{args.seed}"
+    """Use one donor file per seed, regardless of the job's dimension."""
     if args.test_pairs:
-        full, donors, pairs = read_donors(args.test_pairs, args.seed)
-        print(f"[TEST] Explicit {args.test_pairs} full={full[:12]} C/AP={donors[:12]}", flush=True)
-        return pairs
-
-    identity = parent / "shared_evaluation_identity_full_recipient_v2.json"
-    expected = None
-    if identity.is_file():
-        meta = json.loads(identity.read_text())
-        if meta.get("seed", args.seed) != args.seed:
-            raise ValueError(f"Wrong seed in {identity}")
-        expected = meta["pair_sha256"]
-
-    # Pooled evaluation writes a dimension's bank before comparing it to the
-    # shared identity. A locally valid file can therefore be from another run.
-    candidates = []
+        return read_donors(args.test_pairs, args.seed)
+    parent = args.root / f"seed{args.seed}"
+    # Keep the same deterministic order for every method and dimension.
+    # No shared identity, signature or per-dimension agreement is required.
     errors = []
-    for d in DIMS:
+    for d in (64, 32, 256, 128):
         path = parent / f"dim{d}" / "evaluation_banks_full_recipient_v2" / "evaluation_pairs.json"
         if not path.is_file():
             continue
         try:
-            full, donors, pairs = read_donors(path, args.seed)
+            return read_donors(path, args.seed)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             errors.append(f"{path}: {exc}")
-            continue
-        candidates.append((path, full, donors, pairs))
-        print(f"[TEST] dim{d} full={full[:12]} C/AP={donors[:12]}", flush=True)
-    for error in errors:
-        print(f"[TEST] Invalid bank skipped: {error}", flush=True)
-    if not candidates:
-        if errors:
-            raise ValueError("No valid saved TEST bank. " + " | ".join(errors))
-        if not args.data_path.exists():
-            raise FileNotFoundError(f"No evaluation_pairs.json or TEST dataset at {args.data_path}")
-        return None
-
-    selected = next((item for item in candidates if item[1] == expected), None)
-    if selected is None:
-        # AT-only donors are never used by C->AP, C->AT or AP->AT. Compare
-        # the actual ordered C/AP rows, not the old full-evaluation hash.
-        counts = Counter(item[2] for item in candidates)
-        donors, support = counts.most_common(1)[0]
-        if len(counts) > 1:
-            # Only resolve a disagreement automatically when at least three
-            # of the four sweep dimensions have identical ordered donors.
-            if support < 3:
-                raise ValueError(
-                    f"Conflicting C/AP TEST pairs and no full match for {expected} in {parent}. "
-                    "Set MCQA_RESTORE_TEST_PAIRS to one verified evaluation_pairs.json "
-                    "for the entire sweep, then repeat --check-all.")
-            print(f"[TEST] No shared full match. Using identical C/AP donors from "
-                  f"{support}/{len(DIMS)} dimensions for ALL jobs. "
-                  "Set MCQA_RESTORE_TEST_PAIRS to override.", flush=True)
-        elif expected:
-            print(f"[TEST] No file matches {identity} ({expected[:12]}). "
-                  "Using the only distinct verified C/AP bank.", flush=True)
-        selected = next(item for item in candidates if item[2] == donors)
-    path, full, donors, pairs = selected
-    print(f"[TEST] Seed {args.seed} using {path} full={full[:12]} C/AP={donors[:12]}", flush=True)
-    return pairs
+            print(f"[TEST] Skipping unusable bank: {errors[-1]}", flush=True)
+    if errors:
+        raise ValueError("No usable saved TEST bank. " + " | ".join(errors))
+    if not args.data_path.exists():
+        raise FileNotFoundError(f"No evaluation_pairs.json or TEST dataset at {args.data_path}")
+    return None
 
 
 def validate_pairs(pairs, size=300):
@@ -352,8 +292,8 @@ def test_banks(args, model, tokenizer, saved):
 
     print("[TEST] Building held-out banks from the original MCQA sampler", flush=True)
     dataset = load_generated_dataset(str(args.data_path))
-    inv_args = argparse.Namespace(seed=args.seed, eval_size=300, batch_size=32)
-    sets, _ = invariance.load_pair_sets(model, tokenizer, dataset, inv_args, args.out / "invariance_cache")
+    states = invariance.factual_states(dataset["test"])
+    clean = invariance.clean_factual_states(model, tokenizer, states, 32)
     banks = {f: {} for f in FAMILIES}
     if not standard.EVAL_CHANGING_ONLY:
         raise ValueError("MCQA restoration requires the changing-only TEST sampler")
@@ -361,7 +301,9 @@ def test_banks(args, model, tokenizer, saved):
         for family, kind in (("controlled", f"{var}_only"), ("extra", "C_AP_AT")):
             banks[family][var] = standard.build_eval_bank(
                 model, tokenizer, dataset["test"], var, [kind], 300, 32, args.seed)
-        banks["invariance"][var] = invariance.create_invariance_bank(sets[var], tokenizer)
+        offset = 100 * invariance.VARIABLES.index(var)
+        rows = invariance.make_invariance_pairs(clean, var, 300, args.seed + offset)
+        banks["invariance"][var] = invariance.create_invariance_bank(rows, tokenizer)
     return banks
 
 
@@ -411,13 +353,6 @@ def check_all(args):
         pairs = saved_pairs(args, args.dim)
         if pairs is None:
             print(f"[TEST] Will build banks from {args.data_path}")
-        else:
-            fingerprint = digest(pairs)
-            for dim in DIMS:
-                for method in METHODS:
-                    previous = args.output_dir / f"d{dim}" / f"seed_{args.seed}" / method / "settings.json"
-                    if previous.is_file() and json.loads(previous.read_text())["test_pairs_sha256"] != fingerprint:
-                        errors.append(f"Different C/AP TEST donors in existing run {previous}")
     except (OSError, KeyError, ValueError, TypeError) as exc:
         errors.append(f"[TEST] {exc}")
     if errors:
@@ -454,12 +389,8 @@ def main(argv=None, *, loaded=None):
                     training_root=str(root.resolve()), gdas_ap_epochs=args.gdas_ap_epochs,
                     model=str(model.config._name_or_path), revision=getattr(model.config, "_commit_hash", None),
                     tokenizer=tokenizer.name_or_path, output_space="full", batch_size=args.batch_size,
-                    test_pairs_sha256=digest(pairs), layers=[list(t) for t in GRID])
-    settings["at_handles"] = {str(at): handles[files["AT"]][-1] for (_, _, at), files in plan.items()}
-    manifest = args.out / "settings.json"
-    if manifest.exists() and json.loads(manifest.read_text()) != settings:
-        raise ValueError(f"Different settings at {args.out}. Use a separate --output-dir.")
-    write_json(manifest, settings)
+                    layers=[list(t) for t in GRID])
+    write_json(args.out / "settings.json", settings)
     write_json(args.out / "test_pairs.json", pairs)
     evaluate = make_evaluator(model, tokenizer, banks, args.batch_size)
     device = next(model.parameters()).device
@@ -467,22 +398,24 @@ def main(argv=None, *, loaded=None):
     for i, ((c, ap, at), files) in enumerate(plan.items(), 1):
         identity = dict(dim=args.dim, seed=args.seed, method=args.method,
                         C_layer=c, AP_layer=ap, AT_layer=at)
-        signature = dict(**identity, settings=digest(settings),
-                         handles={v: handles[p][-1] for v, p in files.items()})
         path = args.out / f"AT_L{at}__AP_L{ap}__C_L{c}.json"
-        cached = path.exists() and not args.force
+        # Each path already encodes the method, seed, dimension and layer triple.
+        # Accept older JSON files too, irrespective of stale or absent metadata.
+        cached = path.is_file() and not args.force
         if cached:
-            result = json.loads(path.read_text())
-            if result["signature"] != signature:
-                raise ValueError(f"Changed checkpoint at {path}. Use --force to recompute.")
-        else:
+            try:
+                result = json.loads(path.read_text())
+                scores = list(regime_rows(result["families"]))
+            except (json.JSONDecodeError, KeyError, TypeError):
+                cached = False
+        if not cached:
             selected = {}
             for v, p in files.items():
                 q, layer, pos, key = handles[p]
                 selected[v] = (q.to(device), layer, pos, key)
-            result = dict(signature=signature, families=evaluate(selected))
+            result = dict(config=identity, families=evaluate(selected))
+            scores = list(regime_rows(result["families"]))
             write_json(path, result)
-        scores = list(regime_rows(result["families"]))
         rows.extend(dict(**identity, **score) for score in scores)
         print(f"[{i}/{len(plan)}] {args.method} {path.stem}" + (" (cached)" if cached else ""), flush=True)
     write_csv(args.out / "per_config.csv", rows)

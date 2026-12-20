@@ -71,24 +71,21 @@ To recover after a failed submission, run `bash submit_mcqa_restore.sh --resume`
 It checks the grid and TEST data first, skips completed jobs and job names
 already in your Slurm queue, and submits the remaining method/dimension pairs.
 
-All dimensions use the same TEST donors for each seed. The evaluator checks
-the seed and checksum of each saved `evaluation_banks_full_recipient_v2/evaluation_pairs.json`
-and prefers a file matching the shared full-evaluation identity. When that
-identity has no match, the evaluator uses the ordered C and AP donors
-shared by all valid candidates, or by at least three of the four dimensions.
-It logs this choice and uses the same donors for every job, including
-the outlying dimension. AT-only donors are unused.
-To override the choice or resolve a tie, set `MCQA_RESTORE_TEST_PAIRS` to the path of
-the intended pooled `evaluation_pairs.json` before running the check and
-submission. This pins the same verified file for every job. The check
-also detects conflicts with existing Restore outputs. If there are no
-saved banks, jobs use the original held-out TEST sampler. Training caches
-and original evaluation files remain unchanged.
+For each seed, every job first looks for the pooled TEST file
+`dim64/evaluation_banks_full_recipient_v2/evaluation_pairs.json`, then tries
+dimensions 32, 256 and 128 in that order. To choose a file explicitly, set
+`MCQA_RESTORE_TEST_PAIRS` before submission. The evaluator logs the path,
+checks the seed and sample structure, and uses only C and AP donors. If no
+saved banks exist, jobs use the original held-out TEST sampler.
+
+Restore does not compare checkpoint signatures, dependency hashes, TEST
+bank checksums or previous settings. It leaves training and prior pooled
+evaluation files unchanged.
 
 Restore defaults to the existing `SDAS/`, `GDAS_020202/` and `GDAS_222200/`
 folders under `results_dim_ablation_shared_banks/seed0/dim{dim}/`. The original
 flat controlled directories for d = 128 are supported too. The evaluator
-checks the saved training budgets when recorded. Use `GDAS_AP_EPOCHS=20`
+logs the saved training budgets when recorded. Use `GDAS_AP_EPOCHS=20`
 only to opt in to separate `_ep20` checkpoints and `results_mcqa_restore/`.
 This setting for Restore does not change training.
 
@@ -96,8 +93,9 @@ After jobs finish, run `python read_mcqa_restore.py`.
 Use `--dims 64` to report one completed dimension. The default output root is
 `results_mcqa_restore_ap10/`. Each `d{dim}/seed_0/{method}/` directory holds the
 ordered TEST pairs, settings, per-triple JSON files, `per_config.csv` and
-`summary.csv`. Re-submitting a job reuses completed triples with matching
-settings and handle signatures. The reader verifies complete grids and
-consistent TEST banks before writing combined CSVs. The summary gives the
+`summary.csv`. Completed triples are reused by path. After changing
+checkpoints or donors, use a fresh `--output-dir` or pass `--force` to
+`mcqa_eval_restore.py` to recompute that job. The report reads
+`per_config.csv` alone, checking grid coverage, counts and sample sizes. The summary gives the
 mean percentage and sample standard deviation across equally weighted valid
 triples. A zero denominator leaves the score blank and reduces `valid_configs`.

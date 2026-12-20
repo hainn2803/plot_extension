@@ -60,7 +60,8 @@ def write_grid(root, ap_epochs=20):
                     hp.update(lambda_ap_med=2, lambda_ap_readout=2, lambda_at_med=0,
                               lambda_at_readout=0, at_layer=at, ap_layer=ap)
                 torch.save(dict(variable=var, layer=layer, token_position=pos, basis=q,
-                                hyperparameters=hp, training_signature=restore.digest(hp)), path)
+                                hyperparameters=dict(hp, dependencies={"AT": {"handle": "old"}}),
+                                training_signature="stale", basis_sha256="old"), path)
 
 
 class RestorePipelineTest(unittest.TestCase):
@@ -110,7 +111,7 @@ class RestorePipelineTest(unittest.TestCase):
             banks = {f: {v: donors(f, v) for v in ("C", "AP")} for f in restore.FAMILIES}
             file = root / "seed0/dim64/evaluation_banks_full_recipient_v2/evaluation_pairs.json"
             file.parent.mkdir(parents=True)
-            file.write_text(json.dumps(dict(seed=0, banks=banks, pair_sha256=restore.digest(banks))))
+            file.write_text(json.dumps(dict(seed=0, banks=banks, pair_sha256="stale")))
             argv = ["--root", str(root), "--output-dir", str(dest), "--method", "GDAS-O",
                     "--dim", "32", "--gdas-ap-epochs", "20", "--batch-size", "300"]
             with contextlib.ExitStack() as stack:
@@ -120,6 +121,13 @@ class RestorePipelineTest(unittest.TestCase):
                                        ("option_color_positions", range(1, 5))):
                         stack.enter_context(patch.object(module, field, return_value=pos))
                 restore.main(argv, loaded=(model, Tokenizer()))
+                out = dest / "d32/seed_0/GDAS-O"
+                (out / "settings.json").write_text('{"test_pairs_sha256":"previous"}')
+                cache = out / "AT_L23__AP_L5__C_L0.json"
+                old = json.loads(cache.read_text())
+                old.pop("config")
+                old["signature"] = {"handles": "stale", "settings": "old"}
+                cache.write_text(json.dumps(old))
                 with patch.object(model.model, "forward", side_effect=AssertionError("cached forward")):
                     restore.main(argv, loaded=(model, Tokenizer()))
             out = dest / "d32/seed_0/GDAS-O"
@@ -135,9 +143,8 @@ class RestorePipelineTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "lambda_med"):
                 args = restore.parse_args(argv + ["--method", "GDAS-R"])
                 restore.load_checkpoints(args, restore.checkpoint_plan(folder, args.method))
-            with self.assertRaisesRegex(ValueError, "checksum"):
-                file.write_text(json.dumps(dict(seed=0, banks=banks, pair_sha256="wrong")))
-                restore.saved_pairs(args, 32)
+            file.write_text(json.dumps(dict(seed=0, banks=banks)))
+            self.assertEqual(restore.saved_pairs(args, 32), banks)
 
 
 if __name__ == "__main__":

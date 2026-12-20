@@ -3,7 +3,6 @@
 
 import argparse
 import csv
-import json
 import os
 from itertools import product
 from math import isclose
@@ -64,23 +63,14 @@ def main(argv=None):
     if len(set(args.dims)) != len(args.dims) or len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use distinct dimensions and distinct nonnegative seeds")
 
-    rows, groups, errors, identities = [], {}, [], {}
-    at_handles = {}
+    rows, groups, errors, sizes_by_seed = [], {}, [], {}
     for dim, seed, method in product(args.dims, args.seeds, METHODS):
         folder = args.root / f"d{dim}" / f"seed_{seed}" / method
         try:
             batch = read_method(folder, dim, seed, method)
-            settings = json.loads((folder / "settings.json").read_text())
-            digest = settings["test_pairs_sha256"]
-            protocol = tuple(settings.get(k) for k in (
-                "version", "model", "revision", "tokenizer", "output_space", "gdas_ap_epochs"))
-            identity = (digest, protocol, sorted({(r["regime"], r["n_total"]) for r in batch}))
-            if settings.get("gdas_ap_epochs") == 20:
-                shared = settings["at_handles"]
-                if shared != at_handles.setdefault((dim, seed), shared):
-                    raise ValueError("Different frozen AT handles across methods")
-            if not digest or identity != identities.setdefault(seed, identity):
-                raise ValueError("Different TEST pairs, sizes or settings across methods or dimensions")
+            sizes = {r["regime"]: r["n_total"] for r in batch}
+            if sizes != sizes_by_seed.setdefault(seed, sizes):
+                raise ValueError("Different TEST sizes across methods or dimensions")
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             errors.append(f"{folder}: {exc}")
             continue

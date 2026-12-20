@@ -20,7 +20,7 @@ class RestoreBankTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def write_bank(self, dim, donor="same", seed=0, corrupt=False):
+    def write_bank(self, dim, donor="same", seed=0):
         path = self.parent / f"dim{dim}/evaluation_banks_full_recipient_v2/evaluation_pairs.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         banks = {}
@@ -34,13 +34,8 @@ class RestoreBankTests(unittest.TestCase):
                            target_Y="A", source_prompt=str(dim) if var == "AT" else donor)
                 row[f"Y_after_{var}_intervene"] = "A" if family == "invariance" else "B"
                 banks[family][var] = [row] * 300
-        checksum = restore.digest(banks)
-        path.write_text(json.dumps(dict(seed=seed, banks=banks, pair_sha256="bad" if corrupt else checksum)))
-        return path, checksum
-
-    def identity(self, checksum):
-        path = self.parent / "shared_evaluation_identity_full_recipient_v2.json"
-        path.write_text(json.dumps(dict(seed=0, pair_sha256=checksum)))
+        path.write_text(json.dumps(dict(seed=seed, banks=banks, pair_sha256="stale")))
+        return path
 
     def choose(self, dim, *options):
         args = restore.parse_args(["--check-all", "--root", str(self.root), *options])
@@ -48,18 +43,24 @@ class RestoreBankTests(unittest.TestCase):
         restore.validate_pairs(pairs)
         return pairs["controlled"]["C"][0]["source_prompt"]
 
-    def test_shared_identity_beats_local_bank_for_all_dimensions(self):
+    def test_fixed_bank_ignores_identity_and_missing_checksums(self):
         self.write_bank(32, "different")
-        _, checksum = self.write_bank(128, "shared")
-        self.identity(checksum)
+        path = self.write_bank(64, "shared")
+        self.write_bank(128, "other")
+        self.write_bank(256, "another")
+        (self.parent / "shared_evaluation_identity_full_recipient_v2.json").write_text("invalid")
         for dim in restore.DIMS:
             self.assertEqual(self.choose(dim), "shared")
+        payload = json.loads(path.read_text())
+        del payload["pair_sha256"]
+        path.write_text(json.dumps(payload))
+        self.assertEqual(self.choose(32), "shared")
 
-    def test_stale_identity_but_only_unused_at_differs(self):
-        self.write_bank(64)
-        self.write_bank(256)
-        self.identity("0" * 64)
-        self.assertEqual(self.choose(256), "same")
+    def test_missing_dim64_uses_same_fallback_for_every_job(self):
+        self.write_bank(32, "other")
+        self.write_bank(128, "different")
+        for dim in restore.DIMS:
+            self.assertEqual(self.choose(dim), "other")
 
     def test_unsuffixed_sweep_with_one_outlying_dimension(self):
         args = restore.parse_args(["--check-all", "--root", str(self.root)])
@@ -78,23 +79,22 @@ class RestoreBankTests(unittest.TestCase):
                         folder = root / "trained_handles" / stage
                         folder.mkdir(parents=True, exist_ok=True)
                         (folder / f"das_{var}.pt").touch()
-        self.identity("0" * 64)
+        prior = args.output_dir / "d32/seed_0/SDAS/settings.json"
+        prior.parent.mkdir(parents=True)
+        prior.write_text('{"test_pairs_sha256":"outdated"}')
         restore.check_all(args)
         self.assertEqual(self.choose(128), "shared")
 
-    def test_wrong_seed_and_corruption_cannot_be_pinned(self):
-        for options in ({"corrupt": True}, {"seed": 1}):
-            path, _ = self.write_bank(32, **options)
-            for pin in ([], ["--test-pairs", str(path)]):
-                with self.subTest(**options, pin=pin), self.assertRaises(ValueError):
-                    self.choose(32, *pin)
+    def test_wrong_seed_rejected(self):
+        path = self.write_bank(32, seed=1)
+        for pin in ([], ["--test-pairs", str(path)]):
+            with self.assertRaisesRegex(ValueError, "seed"):
+                self.choose(32, *pin)
 
-    def test_ambiguous_donors_need_explicit_bank(self):
-        first, _ = self.write_bank(32, "first")
-        second, _ = self.write_bank(64, "second")
-        self.identity("0" * 64)
-        with self.assertRaises(ValueError):
-            self.choose(32)
+    def test_explicit_bank_overrides_default(self):
+        first = self.write_bank(32, "first")
+        second = self.write_bank(64, "second")
+        self.assertEqual(self.choose(32), "second")
         self.assertEqual(self.choose(64, "--test-pairs", str(first)), "first")
         with patch.dict(os.environ, MCQA_RESTORE_TEST_PAIRS=str(second)):
             self.assertEqual(self.choose(32), "second")

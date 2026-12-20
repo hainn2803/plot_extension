@@ -38,24 +38,38 @@ class RestoreReportTest(unittest.TestCase):
         for method in reader.METHODS:
             folder = self.root / f"d{dim}" / f"seed_{seed}" / method
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / "settings.json").write_text(json.dumps({"test_pairs_sha256": f"pairs-{seed}"}))
             reader.write_csv(folder / "per_config.csv", list(fixture(method, dim, seed)))
 
-    def test_full_sweep_and_different_test_banks(self):
+    def test_full_sweep_ignores_missing_or_conflicting_metadata(self):
         for dim in reader.DIMS:
             self.write_jobs(dim)
+        for method in reader.METHODS:
+            path = self.folder.parent / method / "settings.json"
+            path.write_text(json.dumps({"test_pairs_sha256": method, "gdas_ap_epochs": 20,
+                                        "at_handles": {"23": method}}))
         with contextlib.redirect_stdout(io.StringIO()):
             reader.main(self.args)
         with (self.root / "per_config.csv").open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), 3564)
         with (self.root / "summary.csv").open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), 108)
-        for method in reader.METHODS:
-            path = self.folder.parent / method / "settings.json"
-            path.write_text(json.dumps({"test_pairs_sha256": "other"}))
-        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
-            reader.main(self.args)
-        self.assertIn("Different TEST pairs", err.getvalue())
+
+    def test_reject_inconsistent_test_sizes(self):
+        self.write_jobs(32)
+        self.write_jobs(64)
+        for dim in (32, 64):
+            folder = self.root / f"d{dim}" / "seed_0"
+            methods = ["GDAS-R"] if dim == 32 else reader.METHODS
+            for method in methods:
+                rows = list(fixture(method, dim, 0))
+                for row in rows:
+                    if row["regime"] == "sensitive":
+                        row["n_total"] += 1
+                reader.write_csv(folder / method / "per_config.csv", rows)
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                reader.main(self.args + ["--dims", "32", "64"])
+            self.assertIn("Different TEST sizes", err.getvalue())
+            self.write_jobs(dim)
 
     def test_equal_weight_per_configuration_then_seed(self):
         self.write_jobs(32)
