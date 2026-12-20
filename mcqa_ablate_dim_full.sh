@@ -7,6 +7,15 @@ ROOT=${ROOT:-results_dim_ablation_shared_banks}
 read -r -a SEED_LIST <<< "${SEEDS:-0}"
 read -r -a DIM_LIST <<< "${DIMS:-64 256}"
 CONFIGS=(020202 202020 222200 222222)
+# Only AP and C are learned by GDAS. AT comes from the frozen SDAS run.
+# Separate new checkpoints and metrics from previously completed AP10 runs.
+GDAS_AP_EPOCHS=${GDAS_AP_EPOCHS:-20}
+case "$GDAS_AP_EPOCHS" in
+    20) GDAS_SUFFIX=_ep20 ;;
+    10) GDAS_SUFFIX= ;;
+    *) echo "Expected GDAS_AP_EPOCHS=20 or 10" >&2; exit 1 ;;
+esac
+GDAS_RUNS=("${CONFIGS[@]/%/$GDAS_SUFFIX}")
 AT_LAYERS=(23 24 25)
 AP_LAYERS=(5 6 7 8 9 10 11 12 13 14 15)
 C_LAYERS=(0)
@@ -285,15 +294,17 @@ for SEED in "${SEED_LIST[@]}"; do
             2>&1 | tee "$RUN_DIR/logs/train_SDAS_C.log"
 
         for CONFIG in "${CONFIGS[@]}"; do
-            GDAS_DIR="$RUN_DIR/GDAS_${CONFIG}"
+            GDAS_DIR="$RUN_DIR/GDAS_${CONFIG}${GDAS_SUFFIX}"
+            echo "GDAS ${CONFIG} | shared SDAS AT=10 | AP=$GDAS_AP_EPOCHS C=20 | $GDAS_DIR"
             train_controlled gradual "$SDAS_DIR" "$BANK_DIR" \
                 --data-path "$DATA_PATH" --result-dir "$GDAS_DIR" \
                 --at-dim "$DIM" --ap-dim "$DIM" --c-dim "$DIM" \
+                --at-epochs 10 --ap-epochs "$GDAS_AP_EPOCHS" --c-epochs 20 \
                 --ap-lambda-med "${CONFIG:0:1}" --ap-lambda-readout "${CONFIG:1:1}" \
                 --c-lambda-ap-med "${CONFIG:2:1}" --c-lambda-ap-readout "${CONFIG:3:1}" \
                 --c-lambda-at-med "${CONFIG:4:1}" --c-lambda-at-readout "${CONFIG:5:1}" \
                 --seed "$SEED" \
-                2>&1 | tee "$RUN_DIR/logs/train_GDAS_${CONFIG}.log"
+                2>&1 | tee "$RUN_DIR/logs/train_GDAS_${CONFIG}${GDAS_SUFFIX}.log"
         done
 
         fi
@@ -304,8 +315,8 @@ for SEED in "${SEED_LIST[@]}"; do
                 --seed "$SEED" --dim "$DIM" \
                 --controlled-size 300 --extra-size 300 --invariance-size 300 \
                 --at-layers "${AT_LAYERS[@]}" --ap-layers "${AP_LAYERS[@]}" \
-                --c-layers "${C_LAYERS[@]}" --configs "${CONFIGS[@]}" \
-                2>&1 | tee "$RUN_DIR/logs/eval_full_recipient_v2.log"
+                --c-layers "${C_LAYERS[@]}" --configs "${GDAS_RUNS[@]}" \
+                2>&1 | tee "$RUN_DIR/logs/eval_full_recipient_v2${GDAS_SUFFIX}.log"
         fi
         echo "========== DONE: SEED=$SEED | DIM=$DIM | STAGE=$STAGE =========="
     done
