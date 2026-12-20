@@ -3,13 +3,12 @@
 
 import argparse
 import csv
-import os
 from itertools import product
 from math import isclose
 from pathlib import Path
 from statistics import mean
 
-from mcqa_eval_restore import DIMS, GRID, METHODS, PATHS, REGIMES, output_root, summarize, write_csv
+from mcqa_eval_restore import DIMS, GRID, METHODS, PATHS, REGIMES, OUTPUT_ROOT, summarize, write_csv
 
 LAYERS = ("C_layer", "AP_layer", "AT_layer")
 COUNTS = ("n_total", "n_eligible", "n_restored")
@@ -56,16 +55,24 @@ def read_method(folder, dim, seed, method):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=output_root(int(os.getenv("GDAS_AP_EPOCHS", "10"))))
+    parser.add_argument("--root", type=Path, help="Results directory (default: results_mcqa_restore)")
     parser.add_argument("--dims", nargs="+", type=int, choices=DIMS, default=DIMS)
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     args = parser.parse_args(argv)
     if len(set(args.dims)) != len(args.dims) or len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use distinct dimensions and distinct nonnegative seeds")
 
+    root = args.root or OUTPUT_ROOT
     rows, groups, errors, sizes_by_seed = [], {}, [], {}
     for dim, seed, method in product(args.dims, args.seeds, METHODS):
-        folder = args.root / f"d{dim}" / f"seed_{seed}" / method
+        run = Path(f"d{dim}") / f"seed_{seed}" / method
+        folder = root / run
+        # Jobs launched before the rename keep writing to their original folder.
+        if args.root is None and not folder.exists():
+            old = Path("results_mcqa_restore_ap10") / run
+            if (old / "per_config.csv").is_file():
+                folder = old
+                print(f"[read] {folder}")
         try:
             batch = read_method(folder, dim, seed, method)
             sizes = {r["regime"]: r["n_total"] for r in batch}
@@ -96,9 +103,9 @@ def main(argv=None):
         score, sd = ("N/A" if result[k] is None else f"{result[k]:.2f}" for k in ("mean_pct", "sd_pp"))
         print(f"d={dim:3} {method:6} {regime:10} {src:>2}->{via} mean={score}% SD={sd} pp "
               f"valid={result['valid_configs']}/{result['configs']}")
-    write_csv(args.root / "per_config.csv", rows)
-    write_csv(args.root / "summary.csv", report)
-    print(f"Saved per_config.csv and summary.csv in {args.root}")
+    write_csv(root / "per_config.csv", rows)
+    write_csv(root / "summary.csv", report)
+    print(f"Saved per_config.csv and summary.csv in {root}")
 
 
 if __name__ == "__main__":

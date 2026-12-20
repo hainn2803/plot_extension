@@ -51,13 +51,14 @@ class RestoreLauncherTests(unittest.TestCase):
             squeue = root / "squeue"
             squeue.write_text("#!/bin/bash\necho mcqa_restore_GDAS-R_d32\n")
             squeue.chmod(0o755)
-            for epochs, dirname in [("20", "results_mcqa_restore"), (None, "results_mcqa_restore_ap10")]:
+            for epochs, dirname in [(None, "results_mcqa_restore_ap10"), (None, "results_mcqa_restore"),
+                                    ("20", "results_mcqa_restore")]:
                 if epochs is None:
                     env.pop("GDAS_AP_EPOCHS", None)
                 else:
                     env["GDAS_AP_EPOCHS"] = epochs
                 folder = root / dirname / "d64/seed_0/SDAS"
-                folder.mkdir(parents=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 for name in ("per_config.csv", "summary.csv"):
                     (folder / name).write_text("completed")
                 result = run("submit_mcqa_restore.sh", "--resume")

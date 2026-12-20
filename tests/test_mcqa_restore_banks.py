@@ -64,7 +64,7 @@ class RestoreBankTests(unittest.TestCase):
 
     def test_unsuffixed_sweep_with_one_outlying_dimension(self):
         args = restore.parse_args(["--check-all", "--root", str(self.root)])
-        self.assertEqual(args.output_dir, Path("results_mcqa_restore_ap10"))
+        self.assertEqual(args.output_dir, Path("results_mcqa_restore"))
         args.output_dir = self.root / args.output_dir
         names = {"SDAS": "SDAS", "GDAS-R": "GDAS_020202", "GDAS-O": "GDAS_222200"}
         for dim in (32, 64, 128, 256):

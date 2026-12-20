@@ -4,6 +4,7 @@ import csv
 import io
 from itertools import product
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -53,6 +54,18 @@ class RestoreReportTest(unittest.TestCase):
             self.assertEqual(len(list(csv.DictReader(stream))), 3564)
         with (self.root / "summary.csv").open() as stream:
             self.assertEqual(len(list(csv.DictReader(stream))), 108)
+
+    def test_default_reader_includes_pre_rename_jobs(self):
+        self.write_jobs(32)
+        legacy = self.root / "results_mcqa_restore_ap10"
+        legacy.mkdir()
+        (self.root / "d32").rename(legacy / "d32")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        with contextlib.redirect_stdout(io.StringIO()):
+            reader.main(["--dims", "32"])
+        self.assertTrue((self.root / "results_mcqa_restore/summary.csv").is_file())
+        self.assertTrue((legacy / "d32/seed_0/SDAS/per_config.csv").exists())
 
     def test_reject_inconsistent_test_sizes(self):
         self.write_jobs(32)

@@ -307,8 +307,7 @@ def test_banks(args, model, tokenizer, saved):
     return banks
 
 
-def output_root(ap_epochs):
-    return Path("results_mcqa_restore" if ap_epochs == 20 else "results_mcqa_restore_ap10")
+OUTPUT_ROOT = Path("results_mcqa_restore")
 
 
 def parse_args(argv):
@@ -323,7 +322,7 @@ def parse_args(argv):
     p.add_argument("--test-pairs", type=Path, default=os.getenv("MCQA_RESTORE_TEST_PAIRS") or None,
                    help="Pin a pooled evaluation_pairs.json for the sweep (MCQA_RESTORE_TEST_PAIRS)")
     p.add_argument("--batch-size", type=int, default=32)
-    p.add_argument("--output-dir", type=Path)
+    p.add_argument("--output-dir", type=Path, default=OUTPUT_ROOT)
     p.add_argument("--force", action="store_true", help="Recompute this job's restoration results")
     p.add_argument("--check", action="store_true", help="Verify checkpoint metadata on CPU")
     p.add_argument("--check-all", action="store_true", help="Locate the full sweep without loading Torch")
@@ -332,8 +331,6 @@ def parse_args(argv):
         p.error("Expected seed >= 0, batch size > 0 and GDAS_AP_EPOCHS=10 or 20")
     if not args.check_all and not args.method:
         p.error("--method is required unless using --check-all")
-    if args.output_dir is None:
-        args.output_dir = output_root(args.gdas_ap_epochs)
     if args.method:
         args.out = args.output_dir / f"d{args.dim}" / f"seed_{args.seed}" / args.method
     return args

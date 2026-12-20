@@ -8,9 +8,6 @@ if [[ $# == 1 && $1 == --resume ]]; then
     python mcqa_eval_restore.py --check-all
     active=$(squeue --me --noheader --format='%j')
     root=results_mcqa_restore
-    if [[ ${GDAS_AP_EPOCHS:-10} == 10 ]]; then
-        root=results_mcqa_restore_ap10
-    fi
 elif (( $# )); then
     echo "Usage: bash submit_mcqa_restore.sh [--resume]" >&2
     exit 2
@@ -20,6 +17,9 @@ for dim in 32 64 128 256; do
         name="mcqa_restore_${method}_d${dim}"
         if (( resume )); then
             folder="$root/d$dim/seed_0/$method"
+            if [[ ! -d "$folder" && ${GDAS_AP_EPOCHS:-10} == 10 ]]; then
+                folder="results_mcqa_restore_ap10/d$dim/seed_0/$method"
+            fi
             if [[ -s "$folder/summary.csv" && -s "$folder/per_config.csv" ]]; then
                 echo "[complete] $name"
                 continue

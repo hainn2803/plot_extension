@@ -86,12 +86,14 @@ Restore defaults to the existing `SDAS/`, `GDAS_020202/` and `GDAS_222200/`
 folders under `results_dim_ablation_shared_banks/seed0/dim{dim}/`. The original
 flat controlled directories for d = 128 are supported too. The evaluator
 logs the saved training budgets when recorded. Use `GDAS_AP_EPOCHS=20`
-only to opt in to separate `_ep20` checkpoints and `results_mcqa_restore/`.
+only to opt in to separate `_ep20` checkpoints. Use a separate `--output-dir`
+when evaluating multiple checkpoint sets for the same seed and dimension.
 This setting for Restore does not change training.
 
 After jobs finish, run `python read_mcqa_restore.py`.
 Use `--dims 64` to report one completed dimension. The default output root is
-`results_mcqa_restore_ap10/`. Each `d{dim}/seed_0/{method}/` directory holds the
+`results_mcqa_restore/`. The reader and resume script also recognize finished
+jobs in the former `results_mcqa_restore_ap10/` directory. Each `d{dim}/seed_0/{method}/` directory holds the
 ordered TEST pairs, settings, per-triple JSON files, `per_config.csv` and
 `summary.csv`. Completed triples are reused by path. After changing
 checkpoints or donors, use a fresh `--output-dir` or pass `--force` to
