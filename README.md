@@ -35,3 +35,53 @@ results in the original folders, use
 
 [Run the controlled mask pipeline](MCQA_MASKS.md) for two-stage PLOT and
 per-layer DBM, including native coordinates, PCA and Gemma Scope SAE (DBM).
+
+
+## MCQA restoration only
+
+Use the trained SDAS, GDAS-R (`020202`) and GDAS-O (`222200`) handles for
+C → AP, C → AT and AP → AT. Each job evaluates the 33 triples with C at 0,
+AP at 5–15 and AT at 23–25. It reads the checkpoints without retraining or
+running readouts, replay or recipient transfer.
+
+For Controlled and Sensitive, count a pair only when the clean prediction
+matches the base answer and the upstream swap changes it to the correct
+counterfactual answer. Keep the swap in place and restore just the selected
+mediator's clean base projection. Score whether the final answer returns to
+the base answer. The two C paths share the same eligible examples but run
+independently. Sensitive pools counts from 300 Controlled and 300 additional
+C_AP_AT pairs per intervention before division. Invariance measures final
+answer stability over all 300 pairs per intervention.
+
+From the repo root, check the checkpoint paths and TEST banks, then submit
+12 independent one-hour GPU jobs for seed 0 across d = 32, 64, 128 and 256.
+
+```bash
+python mcqa_eval_restore.py --check-all && bash submit_mcqa_restore.sh
+```
+
+To verify checkpoint metadata on CPU or submit one job separately, use
+
+```bash
+python mcqa_eval_restore.py --check --method GDAS-O --dim 64
+sbatch eval_mcqa_restore.slurm GDAS-O 64
+```
+
+Jobs prefer the saved `evaluation_banks_full_recipient_v2/evaluation_pairs.json`
+for that seed and reuse a sibling dimension's bank if needed. If none exists,
+they use the original held-out TEST sampler. The data loader and training
+caches remain unchanged. The default GDAS directories end in `_ep20`.
+To use earlier AP10/C20 runs, set `export GDAS_AP_EPOCHS=10` before checking
+and submitting. This also supports the original flat controlled directories
+for d = 128. A missing AP20 run never silently falls back to AP10.
+
+After jobs finish, run `python read_mcqa_restore.py` (or
+`python read_mcqa_restore.py --root results_mcqa_restore_ap10` for AP10).
+Use `--dims 64` to report one completed dimension. The default output root is
+`results_mcqa_restore/`. Each `d{dim}/seed_0/{method}/` directory holds the
+ordered TEST pairs, settings, per-triple JSON files, `per_config.csv` and
+`summary.csv`. Re-submitting a job reuses completed triples with matching
+settings and handle signatures. The reader verifies complete grids and
+consistent TEST banks before writing combined CSVs. The summary gives the
+mean percentage and sample standard deviation across equally weighted valid
+triples. A zero denominator leaves the score blank and reduces `valid_configs`.
