@@ -45,3 +45,24 @@ class RestoreLauncherTests(unittest.TestCase):
             self.assertCountEqual((root / "runs").read_text().splitlines(), [
                 f"-u mcqa_eval_restore.py --method {m} --dim {d} --seed 0" for m, d in tasks
             ])
+
+            # A failed sweep can be resumed without duplicating completed or queued jobs.
+            (root / "jobs").unlink()
+            squeue = root / "squeue"
+            squeue.write_text("#!/bin/bash\necho mcqa_restore_GDAS-R_d32\n")
+            squeue.chmod(0o755)
+            for epochs, dirname in [("20", "results_mcqa_restore"), ("10", "results_mcqa_restore_ap10")]:
+                env["GDAS_AP_EPOCHS"] = epochs
+                folder = root / dirname / "d64/seed_0/SDAS"
+                folder.mkdir(parents=True)
+                for name in ("per_config.csv", "summary.csv"):
+                    (folder / name).write_text("completed")
+                result = run("submit_mcqa_restore.sh", "--resume")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertCountEqual((root / "jobs").read_text().splitlines(), [
+                    line for line in jobs if not line.endswith(("GDAS-R 32", "SDAS 64"))
+                ])
+                (root / "jobs").unlink()
+            (root / "python").write_text("#!/bin/bash\nexit 1\n")
+            self.assertNotEqual(run("submit_mcqa_restore.sh", "--resume").returncode, 0)
+            self.assertFalse((root / "jobs").exists())

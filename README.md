@@ -67,10 +67,23 @@ python mcqa_eval_restore.py --check --method GDAS-O --dim 64
 sbatch eval_mcqa_restore.slurm GDAS-O 64
 ```
 
-Jobs prefer the saved `evaluation_banks_full_recipient_v2/evaluation_pairs.json`
-for that seed and reuse a sibling dimension's bank if needed. If none exists,
-they use the original held-out TEST sampler. The data loader and training
-caches remain unchanged. The default GDAS directories end in `_ep20`.
+To recover after a failed submission, run `bash submit_mcqa_restore.sh --resume`.
+It checks the grid and TEST data first, skips completed jobs and job names
+already in your Slurm queue, and submits the remaining method/dimension pairs.
+
+All dimensions use the same TEST donors for each seed. The evaluator checks
+the seed and checksum of each saved `evaluation_banks_full_recipient_v2/evaluation_pairs.json`
+and prefers a file matching the shared full-evaluation identity. When that
+identity has no match, automatic selection requires all valid candidates
+to agree on the ordered C and AP donors. AT-only donors are unused.
+If these candidates disagree, set `MCQA_RESTORE_TEST_PAIRS` to the path of
+the intended pooled `evaluation_pairs.json` before running the check and
+submission. This pins the same verified file for every job. The check
+also detects conflicts with existing Restore outputs. If there are no
+saved banks, jobs use the original held-out TEST sampler. Training caches
+and original evaluation files remain unchanged.
+
+The default GDAS directories end in `_ep20`.
 To use earlier AP10/C20 runs, set `export GDAS_AP_EPOCHS=10` before checking
 and submitting. This also supports the original flat controlled directories
 for d = 128. A missing AP20 run never silently falls back to AP10.

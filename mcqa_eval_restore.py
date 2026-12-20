@@ -230,28 +230,73 @@ def load_checkpoints(args, plan):
     return handles
 
 
+def read_donors(path, seed):
+    """Check the full archived bank before projecting to the two donor types."""
+    payload = json.loads(path.read_text())
+    banks = payload["banks"]
+    if payload["seed"] != seed or payload["pair_sha256"] != digest(banks):
+        raise ValueError(f"Wrong seed or TEST bank checksum: {path}")
+    pairs = {f: {v: banks[f][v] for v in ("C", "AP")} for f in FAMILIES}
+    validate_pairs(pairs)
+    return payload["pair_sha256"], digest(pairs), pairs
+
+
 def saved_pairs(args, dim):
-    """Use the exact pooled TEST donors. Sibling dimensions share them by design."""
+    """Resolve one seed-wide bank independently of which dimension starts first."""
     parent = args.root / f"seed{args.seed}"
     if args.test_pairs:
-        path = args.test_pairs
-    else:
-        locations = [parent / f"dim{d}" / "evaluation_banks_full_recipient_v2" / "evaluation_pairs.json"
-                     for d in (dim, *DIMS)]
-        path = next((p for p in locations if p.is_file()), None)
-        if path is None:
-            if not args.data_path.exists():
-                raise FileNotFoundError(f"No evaluation_pairs.json or TEST dataset at {args.data_path}")
-            return None
-    payload = json.loads(path.read_text())
-    pairs = payload["banks"]
-    if payload["seed"] != args.seed or payload["pair_sha256"] != digest(pairs):
-        raise ValueError(f"Wrong seed or TEST bank checksum: {path}")
+        full, donors, pairs = read_donors(args.test_pairs, args.seed)
+        print(f"[TEST] Explicit {args.test_pairs} full={full[:12]} C/AP={donors[:12]}", flush=True)
+        return pairs
+
     identity = parent / "shared_evaluation_identity_full_recipient_v2.json"
-    if identity.exists() and json.loads(identity.read_text())["pair_sha256"] != payload["pair_sha256"]:
-        raise ValueError(f"TEST banks disagree with {identity}")
-    print(f"[TEST] {path}", flush=True)
-    return {f: {v: pairs[f][v] for v in ("C", "AP")} for f in FAMILIES}
+    expected = None
+    if identity.is_file():
+        meta = json.loads(identity.read_text())
+        if meta.get("seed", args.seed) != args.seed:
+            raise ValueError(f"Wrong seed in {identity}")
+        expected = meta["pair_sha256"]
+
+    # Pooled evaluation writes a dimension's bank before comparing it to the
+    # shared identity. A locally valid file can therefore be from another run.
+    candidates = []
+    errors = []
+    for d in DIMS:
+        path = parent / f"dim{d}" / "evaluation_banks_full_recipient_v2" / "evaluation_pairs.json"
+        if not path.is_file():
+            continue
+        try:
+            full, donors, pairs = read_donors(path, args.seed)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"{path}: {exc}")
+            continue
+        candidates.append((path, full, donors, pairs))
+        print(f"[TEST] dim{d} full={full[:12]} C/AP={donors[:12]}", flush=True)
+    for error in errors:
+        print(f"[TEST] Invalid bank skipped: {error}", flush=True)
+    if not candidates:
+        if errors:
+            raise ValueError("No valid saved TEST bank. " + " | ".join(errors))
+        if not args.data_path.exists():
+            raise FileNotFoundError(f"No evaluation_pairs.json or TEST dataset at {args.data_path}")
+        return None
+
+    selected = next((item for item in candidates if item[1] == expected), None)
+    if selected is None:
+        # AT-only donors are never used by C->AP, C->AT or AP->AT. Compare
+        # the actual ordered C/AP rows, not the old full-evaluation hash.
+        if len({item[2] for item in candidates}) > 1:
+            raise ValueError(
+                f"Conflicting C/AP TEST pairs and no full match for {expected} in {parent}. "
+                "Set MCQA_RESTORE_TEST_PAIRS to one verified evaluation_pairs.json "
+                "for the entire sweep, then repeat --check-all.")
+        selected = candidates[0]
+        if expected:
+            print(f"[TEST] No file matches {identity} ({expected[:12]}). "
+                  "Using the only distinct verified C/AP bank.", flush=True)
+    path, full, donors, pairs = selected
+    print(f"[TEST] Seed {args.seed} using {path} full={full[:12]} C/AP={donors[:12]}", flush=True)
+    return pairs
 
 
 def validate_pairs(pairs, size=300):
@@ -313,7 +358,8 @@ def parse_args(argv):
     p.add_argument("--root", type=Path, default="results_dim_ablation_shared_banks")
     p.add_argument("--gdas-ap-epochs", type=int, choices=(10, 20), default=os.getenv("GDAS_AP_EPOCHS", "20"))
     p.add_argument("--data-path", type=Path, default="randomized_copycolors_include_ap_at_no_distractor")
-    p.add_argument("--test-pairs", type=Path, help="Explicit evaluation_pairs.json from pooled MCQA eval")
+    p.add_argument("--test-pairs", type=Path, default=os.getenv("MCQA_RESTORE_TEST_PAIRS") or None,
+                   help="Pin a pooled evaluation_pairs.json for the sweep (MCQA_RESTORE_TEST_PAIRS)")
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--output-dir", type=Path)
     p.add_argument("--force", action="store_true", help="Recompute this job's restoration results")
@@ -341,21 +387,21 @@ def check_all(args):
                 print(f"[{len(plan)}/{len(GRID)}] d={dim} {method} {root.resolve()}/trained_handles")
             except FileNotFoundError as exc:
                 errors.append(f"[missing] d={dim} {method} {exc}")
-    fingerprints = set()
-    for dim in DIMS:
-        try:
-            pairs = saved_pairs(args, dim)
-            if pairs is None:
-                print(f"[TEST] Will build banks from {args.data_path}")
-                break
-            validate_pairs(pairs)
-            fingerprints.add(digest(pairs))
-        except (OSError, KeyError, ValueError) as exc:
-            errors.append(f"[TEST d={dim}] {exc}")
-    if len(fingerprints) > 1:
-        errors.append("Different TEST banks across dimensions")
+    try:
+        pairs = saved_pairs(args, args.dim)
+        if pairs is None:
+            print(f"[TEST] Will build banks from {args.data_path}")
+        else:
+            fingerprint = digest(pairs)
+            for dim in DIMS:
+                for method in METHODS:
+                    previous = args.output_dir / f"d{dim}" / f"seed_{args.seed}" / method / "settings.json"
+                    if previous.is_file() and json.loads(previous.read_text())["test_pairs_sha256"] != fingerprint:
+                        errors.append(f"Different C/AP TEST donors in existing run {previous}")
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        errors.append(f"[TEST] {exc}")
     if errors:
-        if args.gdas_ap_epochs == 20:
+        if args.gdas_ap_epochs == 20 and any(e.startswith("[missing]") for e in errors):
             errors.append("For older AP10/C20 runs, use GDAS_AP_EPOCHS=10 for both check and submit.")
         raise SystemExit("\n".join(errors))
 
@@ -367,10 +413,8 @@ def main(argv=None, *, loaded=None):
     root = method_root(args, args.dim, args.method)
     plan = checkpoint_plan(root, args.method)
     print(f"[restore] {args.method} d={args.dim} seed={args.seed} {root.resolve()}", flush=True)
-    handles = load_checkpoints(args, plan)
     saved = saved_pairs(args, args.dim)
-    if saved is not None:
-        validate_pairs(saved)
+    handles = load_checkpoints(args, plan)
     if args.check:
         print(f"Verified {len(handles)} checkpoints for {len(plan)} layer triples.")
         return
