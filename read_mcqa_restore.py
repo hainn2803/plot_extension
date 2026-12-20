@@ -4,12 +4,13 @@
 import argparse
 import csv
 import json
+import os
 from itertools import product
 from math import isclose
 from pathlib import Path
 from statistics import mean
 
-from mcqa_eval_restore import DIMS, GRID, METHODS, PATHS, REGIMES, summarize, write_csv
+from mcqa_eval_restore import DIMS, GRID, METHODS, PATHS, REGIMES, output_root, summarize, write_csv
 
 LAYERS = ("C_layer", "AP_layer", "AT_layer")
 COUNTS = ("n_total", "n_eligible", "n_restored")
@@ -56,7 +57,7 @@ def read_method(folder, dim, seed, method):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("results_mcqa_restore"))
+    parser.add_argument("--root", type=Path, default=output_root(int(os.getenv("GDAS_AP_EPOCHS", "10"))))
     parser.add_argument("--dims", nargs="+", type=int, choices=DIMS, default=DIMS)
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     args = parser.parse_args(argv)

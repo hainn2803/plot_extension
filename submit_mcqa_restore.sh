@@ -8,7 +8,7 @@ if [[ $# == 1 && $1 == --resume ]]; then
     python mcqa_eval_restore.py --check-all
     active=$(squeue --me --noheader --format='%j')
     root=results_mcqa_restore
-    if [[ ${GDAS_AP_EPOCHS:-20} == 10 ]]; then
+    if [[ ${GDAS_AP_EPOCHS:-10} == 10 ]]; then
         root=results_mcqa_restore_ap10
     fi
 elif (( $# )); then

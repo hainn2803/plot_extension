@@ -61,6 +61,27 @@ class RestoreBankTests(unittest.TestCase):
         self.identity("0" * 64)
         self.assertEqual(self.choose(256), "same")
 
+    def test_unsuffixed_sweep_with_one_outlying_dimension(self):
+        args = restore.parse_args(["--check-all", "--root", str(self.root)])
+        self.assertEqual(args.output_dir, Path("results_mcqa_restore_ap10"))
+        args.output_dir = self.root / args.output_dir
+        names = {"SDAS": "SDAS", "GDAS-R": "GDAS_020202", "GDAS-O": "GDAS_222200"}
+        for dim in (32, 64, 128, 256):
+            self.write_bank(dim, "outlier" if dim == 128 else "shared")
+            for method, name in names.items():
+                root = self.parent / f"dim{dim}" / name
+                self.assertEqual(restore.method_root(args, dim, method), root)
+                for c, ap, at in restore.GRID:
+                    stages = [f"AT_L{at}", f"AP_L{ap}", f"C_L{c}"]
+                    for i, var in enumerate(("at", "ap", "c")):
+                        stage = stages[i] if method == "SDAS" else "__".join(stages[:i + 1])
+                        folder = root / "trained_handles" / stage
+                        folder.mkdir(parents=True, exist_ok=True)
+                        (folder / f"das_{var}.pt").touch()
+        self.identity("0" * 64)
+        restore.check_all(args)
+        self.assertEqual(self.choose(128), "shared")
+
     def test_wrong_seed_and_corruption_cannot_be_pinned(self):
         for options in ({"corrupt": True}, {"seed": 1}):
             path, _ = self.write_bank(32, **options)

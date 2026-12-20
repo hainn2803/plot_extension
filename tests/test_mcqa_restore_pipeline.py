@@ -43,7 +43,7 @@ def donors(f, v):
     return [dict(pair, question=i) for i in range(300)]
 
 
-def write_grid(root):
+def write_grid(root, ap_epochs=20):
     for c, ap, at in restore.GRID:
         for var, layer, pos, q in [("AT", at, "last_token", torch.eye(2, 32)),
                                    ("AP", ap, [f"color_{i}" for i in range(4)], torch.eye(8, 32)),
@@ -53,7 +53,7 @@ def write_grid(root):
             path = root / "trained_handles" / name / f"das_{var.lower()}.pt"
             if not path.exists():
                 path.parent.mkdir(parents=True)
-                hp = dict(seed=0, dim=32, epochs=10 if var == "AT" else 20)
+                hp = dict(seed=0, dim=32, epochs={"AP": ap_epochs, "AT": 10, "C": 20}[var])
                 if var == "AP":
                     hp.update(lambda_med=2, lambda_readout=2, at_layer=at)
                 if var == "C":
@@ -74,6 +74,14 @@ class RestorePipelineTest(unittest.TestCase):
             args.gdas_ap_epochs = 10
             self.assertEqual(restore.method_root(args, 128, "GDAS-R"), legacy)
             self.assertNotEqual(restore.method_root(args, 32, "GDAS-R"), legacy)
+
+    def test_default_checkpoint_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=True):
+            args = restore.parse_args(["--method", "GDAS-O", "--dim", "32", "--root", tmp])
+            root = Path(tmp) / "seed0/dim32/GDAS_222200"
+            write_grid(root, ap_epochs=10)
+            plan = restore.checkpoint_plan(restore.method_root(args, 32, args.method), args.method)
+            self.assertEqual(len(restore.load_checkpoints(args, plan)), 69)
 
     def test_pooled_counts(self):
         families = {}

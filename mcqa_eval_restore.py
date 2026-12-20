@@ -2,6 +2,7 @@
 """Re-evaluate MCQA restoration only, using saved SDAS or GDAS handles."""
 
 import argparse
+from collections import Counter
 import csv
 from functools import lru_cache
 import hashlib
@@ -188,6 +189,7 @@ def load_checkpoints(args, plan):
     positions = {"C": "color", "AP": [f"color_{i}" for i in range(4)], "AT": "last_token"}
     handles = {}
     metadata = {}
+    observed_epochs = set()
     for triple, files in plan.items():
         layers = dict(zip(("C", "AP", "AT"), triple))
         for var in ("AT", "AP", "C"):
@@ -207,6 +209,10 @@ def load_checkpoints(args, plan):
             if "training_signature" in info and info["training_signature"] != digest(hp):
                 raise ValueError(f"Wrong training signature: {path}")
             epochs = {"AT": 10, "AP": args.gdas_ap_epochs if code else 10, "C": 20}[var]
+            if var not in observed_epochs:
+                observed_epochs.add(var)
+                actual = hp.get("epochs", info.get("epochs", "unknown"))
+                print(f"[checkpoint] {var} saved training budget={actual} epochs ({path})", flush=True)
             expected = dict(seed=args.seed, dim=args.dim, epochs=epochs, output_space="full",
                             train_pair_types=[f"{var}_only"], cal_pair_types=[f"{var}_only"])
             if code and var == "AP":
@@ -217,7 +223,8 @@ def load_checkpoints(args, plan):
                                 at_layer=layers["AT"], ap_layer=layers["AP"])
             for field, value in expected.items():
                 if hp.get(field, info.get(field, value)) != value:
-                    raise ValueError(f"Unexpected {field} in {path}, expected {value}")
+                    actual = hp.get(field, info.get(field))
+                    raise ValueError(f"Unexpected {field}={actual!r} in {path}, expected {value}")
             for parent, number in info.get("conditioning", {}).items():
                 if number is not None and number != layers[parent]:
                     raise ValueError(f"Wrong {parent} conditioning: {path}")
@@ -285,15 +292,23 @@ def saved_pairs(args, dim):
     if selected is None:
         # AT-only donors are never used by C->AP, C->AT or AP->AT. Compare
         # the actual ordered C/AP rows, not the old full-evaluation hash.
-        if len({item[2] for item in candidates}) > 1:
-            raise ValueError(
-                f"Conflicting C/AP TEST pairs and no full match for {expected} in {parent}. "
-                "Set MCQA_RESTORE_TEST_PAIRS to one verified evaluation_pairs.json "
-                "for the entire sweep, then repeat --check-all.")
-        selected = candidates[0]
-        if expected:
+        counts = Counter(item[2] for item in candidates)
+        donors, support = counts.most_common(1)[0]
+        if len(counts) > 1:
+            # Only resolve a disagreement automatically when at least three
+            # of the four sweep dimensions have identical ordered donors.
+            if support < 3:
+                raise ValueError(
+                    f"Conflicting C/AP TEST pairs and no full match for {expected} in {parent}. "
+                    "Set MCQA_RESTORE_TEST_PAIRS to one verified evaluation_pairs.json "
+                    "for the entire sweep, then repeat --check-all.")
+            print(f"[TEST] No shared full match. Using identical C/AP donors from "
+                  f"{support}/{len(DIMS)} dimensions for ALL jobs. "
+                  "Set MCQA_RESTORE_TEST_PAIRS to override.", flush=True)
+        elif expected:
             print(f"[TEST] No file matches {identity} ({expected[:12]}). "
                   "Using the only distinct verified C/AP bank.", flush=True)
+        selected = next(item for item in candidates if item[2] == donors)
     path, full, donors, pairs = selected
     print(f"[TEST] Seed {args.seed} using {path} full={full[:12]} C/AP={donors[:12]}", flush=True)
     return pairs
@@ -350,13 +365,18 @@ def test_banks(args, model, tokenizer, saved):
     return banks
 
 
+def output_root(ap_epochs):
+    return Path("results_mcqa_restore" if ap_epochs == 20 else "results_mcqa_restore_ap10")
+
+
 def parse_args(argv):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--method", choices=METHODS)
     p.add_argument("--dim", type=int, choices=DIMS, default=64)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--root", type=Path, default="results_dim_ablation_shared_banks")
-    p.add_argument("--gdas-ap-epochs", type=int, choices=(10, 20), default=os.getenv("GDAS_AP_EPOCHS", "20"))
+    p.add_argument("--gdas-ap-epochs", type=int, choices=(10, 20), default=os.getenv("GDAS_AP_EPOCHS", "10"),
+                   help="Use unsuffixed GDAS checkpoints by default. Select 20 only for _ep20 runs.")
     p.add_argument("--data-path", type=Path, default="randomized_copycolors_include_ap_at_no_distractor")
     p.add_argument("--test-pairs", type=Path, default=os.getenv("MCQA_RESTORE_TEST_PAIRS") or None,
                    help="Pin a pooled evaluation_pairs.json for the sweep (MCQA_RESTORE_TEST_PAIRS)")
@@ -371,7 +391,7 @@ def parse_args(argv):
     if not args.check_all and not args.method:
         p.error("--method is required unless using --check-all")
     if args.output_dir is None:
-        args.output_dir = Path("results_mcqa_restore" if args.gdas_ap_epochs == 20 else "results_mcqa_restore_ap10")
+        args.output_dir = output_root(args.gdas_ap_epochs)
     if args.method:
         args.out = args.output_dir / f"d{args.dim}" / f"seed_{args.seed}" / args.method
     return args

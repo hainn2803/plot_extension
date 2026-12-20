@@ -74,24 +74,27 @@ already in your Slurm queue, and submits the remaining method/dimension pairs.
 All dimensions use the same TEST donors for each seed. The evaluator checks
 the seed and checksum of each saved `evaluation_banks_full_recipient_v2/evaluation_pairs.json`
 and prefers a file matching the shared full-evaluation identity. When that
-identity has no match, automatic selection requires all valid candidates
-to agree on the ordered C and AP donors. AT-only donors are unused.
-If these candidates disagree, set `MCQA_RESTORE_TEST_PAIRS` to the path of
+identity has no match, the evaluator uses the ordered C and AP donors
+shared by all valid candidates, or by at least three of the four dimensions.
+It logs this choice and uses the same donors for every job, including
+the outlying dimension. AT-only donors are unused.
+To override the choice or resolve a tie, set `MCQA_RESTORE_TEST_PAIRS` to the path of
 the intended pooled `evaluation_pairs.json` before running the check and
 submission. This pins the same verified file for every job. The check
 also detects conflicts with existing Restore outputs. If there are no
 saved banks, jobs use the original held-out TEST sampler. Training caches
 and original evaluation files remain unchanged.
 
-The default GDAS directories end in `_ep20`.
-To use earlier AP10/C20 runs, set `export GDAS_AP_EPOCHS=10` before checking
-and submitting. This also supports the original flat controlled directories
-for d = 128. A missing AP20 run never silently falls back to AP10.
+Restore defaults to the existing `SDAS/`, `GDAS_020202/` and `GDAS_222200/`
+folders under `results_dim_ablation_shared_banks/seed0/dim{dim}/`. The original
+flat controlled directories for d = 128 are supported too. The evaluator
+checks the saved training budgets when recorded. Use `GDAS_AP_EPOCHS=20`
+only to opt in to separate `_ep20` checkpoints and `results_mcqa_restore/`.
+This setting for Restore does not change training.
 
-After jobs finish, run `python read_mcqa_restore.py` (or
-`python read_mcqa_restore.py --root results_mcqa_restore_ap10` for AP10).
+After jobs finish, run `python read_mcqa_restore.py`.
 Use `--dims 64` to report one completed dimension. The default output root is
-`results_mcqa_restore/`. Each `d{dim}/seed_0/{method}/` directory holds the
+`results_mcqa_restore_ap10/`. Each `d{dim}/seed_0/{method}/` directory holds the
 ordered TEST pairs, settings, per-triple JSON files, `per_config.csv` and
 `summary.csv`. Re-submitting a job reuses completed triples with matching
 settings and handle signatures. The reader verifies complete grids and
