@@ -47,11 +47,12 @@ def summarize(rows):
     """Weight layer triples equally, with a separate valid count for each path."""
     groups = {}
     for row in rows:
-        key = (row["regime"], row["intervention"], row["mediator"])
+        run = ("dbm_lambda", "basis") if "dbm_lambda" in row else ("dim",)
+        fields = (*run, "seed", "method", "regime", "intervention", "mediator", "denominator")
+        key = tuple((field, row[field]) for field in fields)
         groups.setdefault(key, []).append(row)
-    for group in groups.values():
-        fields = ("dim", "seed", "method", "regime", "intervention", "mediator", "denominator")
-        result = {field: group[0][field] for field in fields}
+    for key, group in groups.items():
+        result = dict(key)
         values = [r["restore_pct"] for r in group if r["restore_pct"] is not None]
         for field in ("n_total", "n_eligible", "n_restored"):
             result[field] = sum(r[field] for r in group)
@@ -70,6 +71,7 @@ def make_evaluator(model, tokenizer, banks, batch_size):
                ("C", "AT"): das.run_c_with_at_restoration,
                ("AP", "AT"): das.run_ap_with_at_restoration}
     direct = {}
+    restored = {}
 
     @lru_cache(maxsize=None)
     def states(family, src, side, layer, tokens):
@@ -125,14 +127,17 @@ def make_evaluator(model, tokenizer, banks, batch_size):
         for a, b in PATHS:
             if a != src:
                 continue
-            ok = []
-            if len(idx):
-                qb, lb, pb, _ = handles[b]
+            # A path depends on its two actual checkpoints. In DBM the third
+            # layer varies independently, so many triples reuse the same path.
+            qb, lb, pb, mediator = handles[b]
+            key = family, src, checkpoint, b, mediator
+            if key not in restored and len(idx):
                 original = states(family, src, "base", lb, tuple(pb) if isinstance(pb, list) else pb)
                 logits = restore[a, b](model, sub, donor[idx], original[idx],
                                        q, layer, pos, qb, lb, pb, None, batch_size)
-                ok = das.output_correct(logits, base[idx], tokenizer, "full").tolist()
+                restored[key] = das.output_correct(logits, base[idx], tokenizer, "full").tolist()
                 del logits
+            ok = restored.get(key, [])
             row["restored_correct"][b] = ok
             row["n_restored"][b] = sum(ok)
         return row
@@ -371,6 +376,17 @@ def main(argv=None, *, loaded=None):
         print(f"Verified {len(handles)} checkpoints for {len(plan)} layer triples.")
         return
 
+    def get_handle(var, layer, path, device):
+        q, layer, pos, key = handles[path]
+        return q.to(device), layer, pos, key
+
+    labels = dict(dim=args.dim, seed=args.seed, method=args.method)
+    metadata = dict(training_root=str(root.resolve()), gdas_ap_epochs=args.gdas_ap_epochs)
+    evaluate_grid(args, plan, labels, metadata, saved, get_handle, loaded)
+
+
+def evaluate_grid(args, plan, labels, metadata, saved, get_handle, loaded=None):
+    """Use the same donors, output scoring, hooks and denominators for DAS and DBM."""
     from mcqa_eval_all_settings import load_gemma_model, write_json
     model, tokenizer = loaded if loaded is not None else load_gemma_model()
     model.eval()
@@ -382,21 +398,22 @@ def main(argv=None, *, loaded=None):
     validate_pairs(pairs)
     if saved is not None and pairs != saved:
         raise ValueError("Rebuilt banks changed the saved TEST pair order")
-    settings = dict(version=VERSION, dim=args.dim, seed=args.seed, method=args.method,
-                    training_root=str(root.resolve()), gdas_ap_epochs=args.gdas_ap_epochs,
+    settings = dict(version=VERSION, **labels, **metadata,
                     model=str(model.config._name_or_path), revision=getattr(model.config, "_commit_hash", None),
                     tokenizer=tokenizer.name_or_path, output_space="full", batch_size=args.batch_size,
                     layers=[list(t) for t in GRID])
-    write_json(args.out / "settings.json", settings)
-    write_json(args.out / "test_pairs.json", pairs)
+    # On a DBM resume, keep the original donor path recorded in settings.
+    prior_pairs = args.out / "test_pairs.json"
+    if args.force or metadata.get("test_pairs_source") != str(prior_pairs) or not (args.out / "settings.json").is_file():
+        write_json(args.out / "settings.json", settings)
+        write_json(prior_pairs, pairs)
     evaluate = make_evaluator(model, tokenizer, banks, args.batch_size)
     device = next(model.parameters()).device
     rows = []
     for i, ((c, ap, at), files) in enumerate(plan.items(), 1):
-        identity = dict(dim=args.dim, seed=args.seed, method=args.method,
-                        C_layer=c, AP_layer=ap, AT_layer=at)
+        identity = dict(**labels, C_layer=c, AP_layer=ap, AT_layer=at)
         path = args.out / f"AT_L{at}__AP_L{ap}__C_L{c}.json"
-        # Each path already encodes the method, seed, dimension and layer triple.
+        # The path encodes the run, seed, method and layer triple.
         # Accept older JSON files too, irrespective of stale or absent metadata.
         cached = path.is_file() and not args.force
         if cached:
@@ -406,15 +423,13 @@ def main(argv=None, *, loaded=None):
             except (json.JSONDecodeError, KeyError, TypeError):
                 cached = False
         if not cached:
-            selected = {}
-            for v, p in files.items():
-                q, layer, pos, key = handles[p]
-                selected[v] = (q.to(device), layer, pos, key)
+            selected = {v: get_handle(v, layer, files[v], device)
+                        for v, layer in (("C", c), ("AP", ap), ("AT", at))}
             result = dict(config=identity, families=evaluate(selected))
             scores = list(regime_rows(result["families"]))
             write_json(path, result)
         rows.extend(dict(**identity, **score) for score in scores)
-        print(f"[{i}/{len(plan)}] {args.method} {path.stem}" + (" (cached)" if cached else ""), flush=True)
+        print(f"[{i}/{len(plan)}] {labels['method']} {path.stem}" + (" (cached)" if cached else ""), flush=True)
     write_csv(args.out / "per_config.csv", rows)
     write_csv(args.out / "summary.csv", list(summarize(rows)))
     print(f"[saved] {args.out}/summary.csv")

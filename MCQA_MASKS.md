@@ -33,6 +33,57 @@ for lam in 0.1 1 10 100; do
 done
 ```
 
+### Restore for the fixed-lambda DBM sweep
+
+From the MCQA repository root, submit the seed-0 Restore jobs with
+
+```bash
+bash submit_mcqa_dbm_restore.sh
+```
+
+The launcher first checks the saved TEST pairs and the 15 checkpoint files
+for each requested run. It then submits 12 independent jobs with one GPU and
+one hour each. Each job handles one lambda (0.1, 1, 10 or 100) and one basis
+(Native, standardized full PCA or Gemma Scope SAE). To submit just one job,
+use e.g. `bash submit_mcqa_dbm_restore.sh 0.1 pca`.
+
+Each job reads the trained masks from
+`results_mcqa_dbm_lambda/lambda_{value}/{basis}/dbm_seed_0/trained_handles/`.
+It also supports the handles linked in `results_mcqa_dbm_lambda_sdas33/`.
+No training, calibration, layer selection or probe fitting runs. The evaluator
+uses C layer 0, AP layers 5–15 and AT layers 23–25, giving 33 triples.
+
+All jobs use the MCQA Restore scoring code for C → AP, C → AT and AP → AT.
+Controlled requires a correct clean answer and a successful change to the
+counterfactual answer. Sensitive pools the counts from Controlled and the
+additional C_AP_AT pairs. Invariance keeps all 300 examples. Each path
+restores the selected mediator from the clean base while retaining the
+upstream patch. Success means the final answer equals the base answer.
+An empty denominator leaves the score blank and reduces `valid_configs`.
+
+New runs prefer the SDAS d=64 TEST pairs in `results_mcqa_restore/` or
+the earlier `results_mcqa_restore_ap10/`. Next they look in the shared
+dimension banks, then in the saved DBM banks in a fixed order. To specify
+a bank, export `MCQA_RESTORE_TEST_PAIRS` pointing to a Restore
+`test_pairs.json` or pooled `evaluation_pairs.json`. The log prints the
+selected path. Completed triples and their saved donors are reused by
+path without signature checks. After changing checkpoints or donors, use
+a new output directory or recompute on a GPU with e.g.
+`python mcqa_eval_dbm_restore.py --lambda 0.1 --basis pca --force`.
+
+After the jobs finish, run
+
+```bash
+python read_mcqa_dbm_restore.py
+```
+
+The reader writes `results_mcqa_dbm_restore/summary.csv` and
+`results_mcqa_dbm_restore/per_config.csv`. Each job keeps its own files
+under `lambda_{value}/{basis}/dbm_seed_0/` within that folder.
+For a subset, use e.g. `python read_mcqa_dbm_restore.py --lambdas 0.1`.
+Means and sample standard deviations give equal weight to each valid
+configuration within a run.
+
 ### Separate DBM budget experiments at 64 and 128 features, seed 0
 
 Run the two experiments independently from the repository root.

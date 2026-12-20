@@ -15,13 +15,23 @@ COUNTS = ("n_total", "n_eligible", "n_restored")
 
 
 def read_method(folder, dim, seed, method):
+    return read_records(folder, seed=seed, method=method, dim=dim)
+
+
+def read_records(folder, *, seed, method, **parameters):
+    """Read one complete Restore run and validate its labels, grid and counts."""
     records = {}
     with (folder / "per_config.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
-            for field in ("dim", "seed", *LAYERS, *COUNTS):
+            for field in ("seed", *LAYERS, *COUNTS):
                 row[field] = int(row[field])
             key = row["regime"], tuple(row[k] for k in LAYERS), (row["intervention"], row["mediator"])
-            if key in records or (row["dim"], row["seed"], row["method"]) != (dim, seed, method):
+            if "dim" in parameters:
+                row["dim"] = int(row["dim"])
+            if "dbm_lambda" in parameters:
+                row["dbm_lambda"] = float(row["dbm_lambda"])
+            if (key in records or row["seed"] != seed or row["method"] != method
+                    or any(row[k] != v for k, v in parameters.items())):
                 raise ValueError(f"Duplicate or mislabeled row {key}")
             inv = row["regime"] == "invariance"
             total, n, k = (row[field] for field in COUNTS)
