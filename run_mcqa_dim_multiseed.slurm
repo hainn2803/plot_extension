@@ -16,7 +16,7 @@ conda activate ~/workspace/condaenv/MCQA
 cd ~/workspace/plot_extension
 
 DIM=${1:?Specify dimension}
-case "$DIM" in 32|64|256) ;; *) echo "Invalid dimension: $DIM" >&2; exit 1;; esac
+case "$DIM" in 32|64|128|256) ;; *) echo "Invalid dimension: $DIM" >&2; exit 1;; esac
 export SEEDS="${3:?Specify seed}"
 export STAGE=${2:-all}
 export DIMS="$DIM"

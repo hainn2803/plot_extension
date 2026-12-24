@@ -66,7 +66,7 @@ class RestoreBankTests(unittest.TestCase):
         args = restore.parse_args(["--check-all", "--root", str(self.root)])
         self.assertEqual(args.output_dir, Path("results_mcqa_restore"))
         args.output_dir = self.root / args.output_dir
-        names = {"SDAS": "SDAS", "GDAS-R": "GDAS_020202", "GDAS-O": "GDAS_222200"}
+        names = {"SDAS": "SDAS", "GDAS-R": "GDAS_020200", "GDAS-O": "GDAS_222200"}
         for dim in (32, 64, 128, 256):
             self.write_bank(dim, "outlier" if dim == 128 else "shared")
             for method, name in names.items():

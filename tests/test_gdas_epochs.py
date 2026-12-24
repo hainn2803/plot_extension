@@ -33,7 +33,7 @@ class GradualEpochsTest(unittest.TestCase):
     def test_twenty_epochs_share_at_and_evaluate_new_checkpoints(self):
         calls = self.launch()
         self.assertEqual([c[2] for c in calls[:3]], ["standard"] * 3)
-        expected = ["020202", "202020", "222200", "222222"]
+        expected = ["020200", "202020", "222200", "222222"]
         self.assertEqual(len(calls), 8)
         for config, args in zip(expected, calls[3:7]):
             self.assertEqual(args[2:4], ["gradual", "runs/seed0/dim64/SDAS"])
@@ -45,4 +45,4 @@ class GradualEpochsTest(unittest.TestCase):
 
     def test_legacy_evaluation(self):
         call, = self.launch(GDAS_AP_EPOCHS="10", STAGE="eval")
-        self.assertEqual(call[call.index("--configs") + 1:], ["020202", "202020", "222200", "222222"])
+        self.assertEqual(call[call.index("--configs") + 1:], ["020200", "202020", "222200", "222222"])

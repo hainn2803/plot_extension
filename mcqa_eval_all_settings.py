@@ -432,7 +432,7 @@ def main():
     p.add_argument("--at-layers", type=int, nargs="+", default=[23, 24, 25])
     p.add_argument("--ap-layers", type=int, nargs="+", default=list(range(5, 16)))
     p.add_argument("--c-layers", type=int, nargs="+", default=[0])
-    p.add_argument("--configs", nargs="+", default=["020202", "202020", "222200", "222222"])
+    p.add_argument("--configs", nargs="+", default=["020200", "202020", "222200", "222222"])
     p.add_argument("--force", action="store_true", help="Explicitly replace existing results")
     args = p.parse_args()
     if min(args.controlled_size, args.extra_size, args.invariance_size, args.batch_size, args.dim) <= 0:

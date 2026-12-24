@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import mean, stdev
 
 DIMS = (32, 64, 128, 256)
-METHODS = {"SDAS": None, "GDAS-R": "020202", "GDAS-O": "222200"}
+METHODS = {"SDAS": None, "GDAS-R": "020200", "GDAS-O": "222200"}
 GRID = tuple((0, ap, at) for at in (23, 24, 25) for ap in range(5, 16))
 PATHS = (("C", "AP"), ("C", "AT"), ("AP", "AT"))
 REGIMES = {"controlled": ("controlled",), "sensitive": ("controlled", "extra"),

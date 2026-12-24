@@ -39,7 +39,7 @@ per-layer DBM, including native coordinates, PCA and Gemma Scope SAE (DBM).
 
 ## MCQA restoration only
 
-Use the trained SDAS, GDAS-R (`020202`) and GDAS-O (`222200`) handles for
+Use the trained SDAS, GDAS-R (`020200`) and GDAS-O (`222200`) handles for
 C → AP, C → AT and AP → AT. Each job evaluates the 33 triples with C at 0,
 AP at 5–15 and AT at 23–25. It reads the checkpoints without retraining or
 running readouts, replay or recipient transfer.
@@ -82,7 +82,7 @@ Restore does not compare checkpoint signatures, dependency hashes, TEST
 bank checksums or previous settings. It leaves training and prior pooled
 evaluation files unchanged.
 
-Restore defaults to the existing `SDAS/`, `GDAS_020202/` and `GDAS_222200/`
+Restore defaults to the existing `SDAS/`, `GDAS_020200/` and `GDAS_222200/`
 folders under `results_dim_ablation_shared_banks/seed0/dim{dim}/`. The original
 flat controlled directories for d = 128 are supported too. The evaluator
 logs the saved training budgets when recorded. Use `GDAS_AP_EPOCHS=20`

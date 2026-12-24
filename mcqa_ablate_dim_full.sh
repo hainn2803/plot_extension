@@ -5,8 +5,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 DATA_PATH=randomized_copycolors_include_ap_at_no_distractor
 ROOT=${ROOT:-results_dim_ablation_shared_banks}
 read -r -a SEED_LIST <<< "${SEEDS:-0}"
-read -r -a DIM_LIST <<< "${DIMS:-64 256}"
-CONFIGS=(020202 202020 222200 222222)
+read -r -a DIM_LIST <<< "${DIMS:-32 64 128 256}"
+read -r -a CONFIGS <<< "${GDAS_CONFIGS:-020200 202020 222200 222222}"
 # Only AP and C are learned by GDAS. AT comes from the frozen SDAS run.
 # Separate new checkpoints and metrics from previously completed AP10 runs.
 GDAS_AP_EPOCHS=${GDAS_AP_EPOCHS:-20}

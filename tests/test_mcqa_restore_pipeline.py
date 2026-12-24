@@ -68,10 +68,10 @@ class RestorePipelineTest(unittest.TestCase):
     def test_legacy_paths_are_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            legacy = base / "results_gradual_020202_selected_layers_controlled_seed0_no_distractor"
+            legacy = base / "results_gradual_020200_selected_layers_controlled_seed0_no_distractor"
             (legacy / "trained_handles").mkdir(parents=True)
             args = restore.parse_args(["--root", str(base / "new"), "--check-all", "--gdas-ap-epochs", "20"])
-            self.assertEqual(restore.method_root(args, 128, "GDAS-R").name, "GDAS_020202_ep20")
+            self.assertEqual(restore.method_root(args, 128, "GDAS-R").name, "GDAS_020200_ep20")
             args.gdas_ap_epochs = 10
             self.assertEqual(restore.method_root(args, 128, "GDAS-R"), legacy)
             self.assertNotEqual(restore.method_root(args, 32, "GDAS-R"), legacy)

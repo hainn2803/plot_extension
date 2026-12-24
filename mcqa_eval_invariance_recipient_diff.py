@@ -17,7 +17,7 @@ from mcqa_eval_gradual_completed_recipient import (
     prepare_recipient_banks, eval_induced_recipients,
 )
 
-METHODS = ['SDAS', '020202', '202020', '222200', '222222']
+METHODS = ['SDAS', '020200', '202020', '222200', '222222']
 VARIABLES = ('C', 'AP', 'AT')
 C_LAYERS = [0]
 AP_LAYERS = list(range(4, 16))
